@@ -5,7 +5,10 @@
 'use strict';
 
 var PAY_ROLES = ['Bursar', 'Head of IT', 'Head of School'];
-var PAY = { view: 'months', overview: null, run: null, staff: null, banks: [], dirty: false, filter: '', wired: false, editStaffId: '' };
+var PAY = { view: 'months', overview: null, run: null, staff: null, banks: [], dirty: false, filter: '', wired: false, editStaffId: '', narrEdited: false };
+var PAY_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+function payDefaultNarration(y, m) { return PAY_MONTHS[m - 1] + "'" + String(y).slice(-2) + ' - ALLOW LCMS'; }
+var PAY_TAG = 'font-size:11px;padding:1px 6px;border-radius:8px;';
 
 function payAllowed() { return PAY_ROLES.indexOf(state.role) !== -1; }
 
@@ -69,12 +72,24 @@ function payRenderMonths() {
     '<label class="check"><input type="checkbox" id="payCopy" checked> Copy the previous month</label>' +
     '<button type="button" data-pay="start">Start</button></div>' +
     '<p class="subtitle">Copying brings over every figure from the latest month, so you only change what is different. Child fees move on by themselves.</p>';
+  var todayVal = o.today.year + '-' + ('0' + o.today.month).slice(-2);
+  PAY.narrEdited = false;
+  var oneOff = !P.canMake ? '' :
+    '<h3>Start a one-off payment</h3><p class="subtitle">For an allowance, bonus, arrears or any payment outside the monthly payroll. ' +
+    'It goes through the same approval, and does not change the monthly payroll or child fees.</p><div class="finForm">' +
+    '<label>Month<input id="payOneMonth" type="month" value="' + todayVal + '"></label>' +
+    '<label>Name<input id="payOneTitle" type="text" maxlength="60" placeholder="e.g. December allowance" style="min-width:200px"></label>' +
+    '<label>Bank narration<input id="payOneNarr" type="text" maxlength="35" value="' + escapeHtml(payDefaultNarration(o.today.year, o.today.month)) + '" style="min-width:200px;text-transform:uppercase"></label>' +
+    '<label>Start with<select id="payOneStart"><option value="none">Nobody (add people next)</option><option value="all">All active staff</option></select></label>' +
+    '<label id="payOneEachWrap" class="hidden">Amount for each (&#8358;, optional)<input id="payOneEach" type="number" min="0" step="any" inputmode="decimal" style="width:130px"></label>' +
+    '<button type="button" data-pay="start-oneoff">Start</button></div>';
   var rows = o.runs.map(function (r) {
     var who = r.status === 'Paid' ? 'Paid by ' + r.paidBy : r.status === 'Approved' ? 'Approved by ' + r.approvedBy :
       r.status === 'Submitted' ? 'Submitted by ' + r.submittedBy : r.status === 'Returned' ? 'Returned by ' + r.returnedBy : 'Started by ' + r.createdBy;
-    return '<tr data-pay-run="' + escapeHtml(r.id) + '" style="cursor:pointer"><td><strong>' + escapeHtml(r.label) + '</strong></td><td>' + payBadge(r.status) +
+    return '<tr data-pay-run="' + escapeHtml(r.id) + '" style="cursor:pointer"><td><strong>' + escapeHtml(r.label) + '</strong>' +
+      (r.type === 'One-off' ? ' <span style="' + PAY_TAG + 'background:#FFF7ED;color:#9A3412">one-off</span>' : '') + '</td><td>' + payBadge(r.status) +
       '</td><td>' + (r.staffPaid || '') + '</td><td>' + (r.fileTotal ? finMoney(r.fileTotal) : '') + '</td><td>' + escapeHtml(who) + '</td></tr>';
-  }).join('') || '<tr><td colspan="5" class="subtitle">No payroll months yet.</td></tr>';
+  }).join('') || '<tr><td colspan="5" class="subtitle">No payroll yet.</td></tr>';
   var waiting = o.runs.filter(function (r) { return r.status === 'Submitted'; });
   finSet('finBody',
     '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">' +
@@ -82,8 +97,8 @@ function payRenderMonths() {
     (P.canCheck && waiting.length ? '<p style="border-left:4px solid #4338CA;padding:6px 10px;background:#EEF2FF"><strong>Waiting for approval:</strong> ' +
       waiting.map(function (r) { return escapeHtml(r.label); }).join(', ') + '. Open it to check and approve.</p>' : '') +
     (!o.hasCooperative ? '<p class="error">The Cooperative Society is not in the staff register, so welfare cannot be paid to it.</p>' : '') +
-    start +
-    '<h3>Months</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Month</th><th>Status</th><th>Staff paid</th><th>File total</th><th></th></tr></thead><tbody>' +
+    start + oneOff +
+    '<h3>Payroll runs</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Payroll</th><th>Status</th><th>People paid</th><th>File total</th><th></th></tr></thead><tbody>' +
     rows + '</tbody></table></div>');
 }
 
@@ -99,6 +114,21 @@ function payStart() {
   }).catch(function () { finMsg('Could not reach the server. Check whether the month was started before trying again.'); });
 }
 
+function payStartOneOff() {
+  var v = ($('payOneMonth').value || '').split('-');
+  if (v.length !== 2) { finMsg('Choose a month.'); return; }
+  var title = $('payOneTitle').value.trim(), narr = $('payOneNarr').value.trim().toUpperCase(), start = $('payOneStart').value;
+  var each = start === 'all' ? $('payOneEach').value.trim() : '';
+  if (title.length < 3) { finMsg('Give the payment a short name, e.g. December allowance.'); return; }
+  finMsg('');
+  call('payroll.createRun', { kind: 'oneoff', year: Number(v[0]), month: Number(v[1]), title: title, narration: narr, start: start, amount: each })
+    .then(function (r) {
+      if (!r || !r.success) { finMsg((r && r.error) || 'Could not start the payment.'); return; }
+      finMsg(start === 'all' ? 'Started with all active staff. Untick or remove anyone not being paid, fill in amounts, then Save.' : 'Started. Add the people being paid, then Save.', true);
+      payOpenRun(r.runId, true);
+    }).catch(function () { finMsg('Could not reach the server. Check whether it was started before trying again.'); });
+}
+
 /* ---------- one month ---------- */
 
 function payOpenRun(runId, keepMsg) {
@@ -106,7 +136,7 @@ function payOpenRun(runId, keepMsg) {
   finSet('finConfirm', '');
   finSet('finBody', '<p class="subtitle">Loading...</p>');
   call('payroll.getRun', { runId: runId }).then(function (r) {
-    if (!r || !r.success) { finMsg((r && r.error) || 'Could not load this month.'); payLoadOverview(); return; }
+    if (!r || !r.success) { finMsg((r && r.error) || 'Could not load this payroll.'); payLoadOverview(); return; }
     r.lines.forEach(function (l) { l.otherNote = l.otherNote || ''; });
     PAY.run = r; PAY.view = 'month'; PAY.dirty = !!r.notes.length && r.canEdit; payRenderRun();
   }).catch(function () { finMsg('Could not reach the server.'); });
@@ -118,7 +148,30 @@ function payCell(i, f, v, E, w) {
     '" style="width:' + (w || 92) + 'px" aria-label="' + f + '"></td>';
 }
 
+function payFlags(l) {
+  var f = '';
+  if (l.outsider) f += ' <span title="Bank details were typed into this payment, not taken from the staff register" style="' + PAY_TAG + 'background:#FFF7ED;color:#9A3412">not on staff register</span>';
+  if (l.leftStaff) f += ' <span title="Marked Left in the staff register" style="' + PAY_TAG + 'background:#F3F4F6;color:#374151">left</span>';
+  if (l.bankChanged) f += ' <span title="Bank details differ from the last approved monthly payroll" style="' + PAY_TAG + 'background:#FEF2F2;color:#B91C1C">bank changed</span>';
+  if (l.bankProblem) f += ' <span title="' + escapeHtml(l.bankProblem) + '" style="' + PAY_TAG + 'background:#FEF2F2;color:#B91C1C">bank details</span>';
+  return f;
+}
+
+/* One-off run: amount, tax, other deduction, net. */
+function payRowHtmlOneOff(l, i, E) {
+  var net = payNet(l);
+  var hide = PAY.filter && l.name.toLowerCase().indexOf(PAY.filter) === -1;
+  return '<tr data-pay-row="' + i + '"' + (hide ? ' style="display:none"' : (!l.pay ? ' style="color:#9CA3AF"' : '')) + '>' +
+    '<td style="white-space:nowrap">' + escapeHtml(l.name) + payFlags(l) + '<br><span class="subtitle" style="font-size:12px">' + escapeHtml(l.bankName) + ' ' + escapeHtml(l.accountNo) + '</span></td>' +
+    '<td style="text-align:center">' + (E ? '<input type="checkbox" data-pay-f="pay" data-i="' + i + '"' + (l.pay ? ' checked' : '') + ' aria-label="Pay">' : (l.pay ? '&#10003;' : 'not paid')) + '</td>' +
+    payCell(i, 'gross', l.gross, E, 110) + payCell(i, 'tax', l.tax, E) + payCell(i, 'other', l.other, E) +
+    '<td>' + (E ? '<input type="text" maxlength="200" data-pay-f="otherNote" data-i="' + i + '" value="' + escapeHtml(l.otherNote) + '" style="width:120px" aria-label="Note">' : escapeHtml(l.otherNote)) + '</td>' +
+    '<td data-pay-net="' + i + '" style="text-align:right;font-weight:bold;' + (l.pay && net <= 0 ? 'color:#B91C1C' : '') + '">' + (l.pay ? finMoney(net) : '-') + '</td>' +
+    (E ? '<td><button type="button" class="linkBtn" data-pay="remove-line" data-i="' + i + '" title="Remove from this payment">Remove</button></td>' : '') + '</tr>';
+}
+
 function payRowHtml(l, i, E) {
+  if (PAY.run.oneOff) return payRowHtmlOneOff(l, i, E);
   var flags = '';
   if (l.isNewLine || l.newSincePrev) flags += ' <span title="Not in the previous approved month" style="font-size:11px;padding:1px 6px;border-radius:8px;background:#EEF2FF;color:#4338CA">new</span>';
   if (l.bankChanged) flags += ' <span title="Bank details differ from the previous approved month" style="font-size:11px;padding:1px 6px;border-radius:8px;background:#FEF2F2;color:#B91C1C">bank changed</span>';
@@ -140,6 +193,10 @@ function payRowHtml(l, i, E) {
 function payTotalsHtml() {
   var t = payTotals(PAY.run.lines);
   var card = function (label, v, cls) { return '<div class="statCard"><span class="statLabel">' + label + '</span><span class="statValue ' + (cls || '') + '">' + v + '</span></div>'; };
+  if (PAY.run.oneOff) {
+    return card('People paid', t.staffPaid) + card('Amount', finMoney(t.gross)) + card('Tax', finMoney(t.tax)) +
+      card('Other deductions', finMoney(t.other)) + card('File total (net)', finMoney(t.fileTotal), 'good');
+  }
   return card('Staff paid', t.staffPaid) + card('Gross', finMoney(t.gross)) + card('Tax', finMoney(t.tax)) + card('Child fees', finMoney(t.childFee)) +
     card('Other deductions', finMoney(t.other)) + card('Net salaries', finMoney(t.net), 'good') +
     card('Cooperative (welfare)', finMoney(t.cooperative)) + card('File total', finMoney(t.fileTotal));
@@ -149,6 +206,7 @@ function payRenderRun() {
   var r = PAY.run, run = r.run, E = r.canEdit;
   var hist = [];
   if (run.copiedFrom) hist.push('copied from the previous month');
+  if (r.oneOff) hist.push('one-off payment');
   hist.push('started by ' + run.createdBy + ' ' + run.createdAt);
   if (run.submittedBy) hist.push('submitted by ' + run.submittedBy + ' ' + run.submittedAt);
   if (run.approvedBy) hist.push('approved by ' + run.approvedBy + ' ' + run.approvedAt);
@@ -165,27 +223,56 @@ function payRenderRun() {
   if (r.canRecall) actions.push('<button type="button" class="linkBtn" data-pay="recall">Recall (not yet paid)</button>');
   actions.push('<button type="button" class="linkBtn" data-pay="csv">Download payroll sheet (CSV)</button>');
 
-  var cols = '<th>Name</th><th>Pay</th><th>Gross</th><th>Tax</th><th>Child fee<br>total</th><th>Child fee<br>paid</th><th>Child fee<br>this month</th>' +
+  var cols = r.oneOff
+    ? '<th>Name</th><th>Pay</th><th>Amount</th><th>Tax</th><th>Other<br>deduction</th><th>Note</th><th>Net</th>' + (E ? '<th></th>' : '')
+    : '<th>Name</th><th>Pay</th><th>Gross</th><th>Tax</th><th>Child fee<br>total</th><th>Child fee<br>paid</th><th>Child fee<br>this month</th>' +
     '<th>Child fee<br>outstanding</th><th>Welfare</th><th>Other<br>deduction</th><th>Note</th><th>Net</th><th>' + (r.prevLabel ? escapeHtml(r.prevLabel) + '<br>net' : 'Last<br>net') + '</th>';
-  var coopRow = r.cooperative ? '<tr style="background:#F9FAFB"><td><strong>' + escapeHtml(r.cooperative.name) + '</strong><br><span class="subtitle" style="font-size:12px">' +
+  var oneOffTop = !r.oneOff ? '' : E
+    ? '<div class="finForm"><label>Name<input id="payRunTitle" type="text" maxlength="60" value="' + escapeHtml(run.title) + '" style="min-width:220px"></label>' +
+      '<label>Bank narration<input id="payRunNarr" type="text" maxlength="35" value="' + escapeHtml(run.narration) + '" style="min-width:220px;text-transform:uppercase"></label></div>'
+    : '<p><strong>Bank narration:</strong> ' + escapeHtml(run.narration) + '</p>';
+  var oneOffAdd = '';
+  if (r.oneOff && E) {
+    var inRun = {};
+    r.lines.forEach(function (l) { if (!l.outsider) inRun[l.staffId] = true; });
+    var opts = r.registerStaff.filter(function (s) { return !inRun[s.id]; }).map(function (s) {
+      return '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.name) + (s.status !== 'Active' ? ' (left)' : '') + '</option>';
+    }).join('');
+    oneOffAdd =
+      '<div class="finForm"><label>Add from the staff register<select id="payAddStaff"><option value="">Choose a person...</option>' + opts + '</select></label>' +
+      '<button type="button" data-pay="add-staff">Add</button> <button type="button" class="linkBtn" data-pay="add-all">Add all active staff</button></div>' +
+      '<details style="margin:6px 0"><summary>Add someone not on the staff register</summary>' +
+      '<datalist id="payBankList2">' + r.banks.map(function (b) { return '<option value="' + escapeHtml(b.name) + '">' + escapeHtml(b.code) + '</option>'; }).join('') + '</datalist>' +
+      '<div class="finForm"><label>Name on bank account<input id="payOtherName" type="text" maxlength="100" style="min-width:220px"></label>' +
+      '<label>Bank<input id="payOtherBank" list="payBankList2" placeholder="Start typing the bank" style="min-width:220px"></label>' +
+      '<label>Account number<input id="payOtherAcct" type="text" inputmode="numeric" maxlength="10" style="width:130px"></label>' +
+      '<button type="button" data-pay="add-other">Add</button></div>' +
+      '<p class="subtitle">Use this only for someone who is not staff (a contractor, say). They are paid from the details typed here, and the checker sees them marked <em>not on staff register</em>.</p></details>';
+  }
+  var coopRow = r.oneOff ? '' : r.cooperative ? '<tr style="background:#F9FAFB"><td><strong>' + escapeHtml(r.cooperative.name) + '</strong><br><span class="subtitle" style="font-size:12px">' +
     escapeHtml(r.cooperative.bankName) + ' ' + escapeHtml(r.cooperative.accountNo) + ' — receives total welfare</span></td><td colspan="10"></td><td id="payCoopCell" style="text-align:right;font-weight:bold">' +
     finMoney(payTotals(r.lines).cooperative) + '</td><td></td></tr>' : '';
 
   finSet('finBody',
-    '<button type="button" class="linkBtn" data-pay="back">&larr; All months</button>' +
+    '<button type="button" class="linkBtn" data-pay="back">&larr; All payroll</button>' +
     '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><h3 style="margin:6px 0">Payroll — ' + escapeHtml(run.label) + '</h3>' + payBadge(run.status) + '</div>' +
     '<p class="subtitle">' + hist.map(function (h) { return h.charAt(0) === '<' ? h : escapeHtml(h); }).join(' · ') + '</p>' +
     (run.status === 'Returned' && run.returnReason ? '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED"><strong>Returned by ' + escapeHtml(run.returnedBy) + ':</strong> ' + escapeHtml(run.returnReason) + '</p>' : '') +
     (r.notes.length ? '<p style="border-left:4px solid #4338CA;padding:6px 10px;background:#EEF2FF">' + r.notes.map(escapeHtml).join('<br>') + '</p>' : '') +
-    (r.problems.length ? '<div style="border-left:4px solid #B91C1C;padding:6px 10px;background:#FEF2F2"><strong>Before this month can be ' + (run.status === 'Submitted' ? 'approved' : 'submitted') + ':</strong><ul style="margin:4px 0 0 18px;padding:0">' +
+    (r.problems.length ? '<div style="border-left:4px solid #B91C1C;padding:6px 10px;background:#FEF2F2"><strong>Before this can be ' + (run.status === 'Submitted' ? 'approved' : 'submitted') + ':</strong><ul style="margin:4px 0 0 18px;padding:0">' +
       r.problems.slice(0, 15).map(function (p) { return '<li>' + escapeHtml(p) + '</li>'; }).join('') + (r.problems.length > 15 ? '<li>and ' + (r.problems.length - 15) + ' more</li>' : '') + '</ul></div>' : '') +
-    (r.canDecide ? '<p class="subtitle">Check the figures against last month, and look for anyone marked <em>new</em> or <em>bank changed</em>. Approving emails the payment file to the Head of IT.</p>' : '') +
+    (r.canDecide ? '<p class="subtitle">' + (r.oneOff ? 'Check each person and amount, and look carefully at anyone marked <em>not on staff register</em> or <em>bank changed</em>.'
+      : 'Check the figures against last month, and look for anyone marked <em>new</em> or <em>bank changed</em>.') + ' Approving emails the payment file to the Head of IT.</p>' : '') +
+    oneOffTop +
     '<div class="statGrid" id="payTotals">' + payTotalsHtml() + '</div>' +
     '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">' + actions.join(' ') + '</div>' +
     '<input id="paySearch" type="search" placeholder="Find a name" value="' + escapeHtml(PAY.filter) + '" style="min-width:200px;margin-bottom:6px">' +
     '<div style="overflow-x:auto"><table class="finTable" id="payGrid"><thead><tr>' + cols + '</tr></thead><tbody>' +
-    r.lines.map(function (l, i) { return payRowHtml(l, i, E); }).join('') + coopRow + '</tbody></table></div>' +
-    (E ? '<p class="subtitle">Net is worked out for you: Gross − (Tax + Child fee this month + Welfare + Other). Untick <em>Pay</em> for anyone not being paid this month. Save before leaving this page.</p>' : ''));
+    (r.lines.map(function (l, i) { return payRowHtml(l, i, E); }).join('') ||
+      '<tr><td colspan="8" class="subtitle">Nobody added yet.</td></tr>') + coopRow + '</tbody></table></div>' + oneOffAdd +
+    (E ? '<p class="subtitle">' + (r.oneOff ? 'Net is worked out for you: Amount − (Tax + Other deduction).'
+      : 'Net is worked out for you: Gross − (Tax + Child fee this month + Welfare + Other). Untick <em>Pay</em> for anyone not being paid this month.') +
+      ' Save before leaving this page.</p>' : ''));
 }
 
 function payRefreshRow(i) {
@@ -202,15 +289,19 @@ function payRefreshRow(i) {
 
 function payLinesPayload() {
   return PAY.run.lines.map(function (l) {
-    return { staffId: l.staffId, pay: !!l.pay, gross: l.gross, tax: l.tax, cfTotal: l.cfTotal, cfPaid: l.cfPaid, cfCurrent: l.cfCurrent,
+    var o = { staffId: l.staffId, pay: !!l.pay, gross: l.gross, tax: l.tax, cfTotal: l.cfTotal, cfPaid: l.cfPaid, cfCurrent: l.cfCurrent,
       welfare: l.welfare, other: l.other, otherNote: l.otherNote };
+    if (l.outsider) { o.payee = 'Other'; o.name = l.name; o.bankName = l.bankName; o.accountNo = l.accountNo; }
+    return o;
   });
 }
 
 function paySave(then) {
   var runId = PAY.run.run.id;
   finMsg('Saving...', true);
-  return call('payroll.saveRun', { runId: runId, lines: payLinesPayload() }).then(function (r) {
+  var body = { runId: runId, lines: payLinesPayload() };
+  if (PAY.run.oneOff) { body.title = PAY.run.run.title; body.narration = String(PAY.run.run.narration || '').toUpperCase(); }
+  return call('payroll.saveRun', body).then(function (r) {
     if (!r || !r.success) { finMsg((r && r.error) || 'Not saved. Nothing was changed.'); return false; }
     PAY.dirty = false;
     if (then) return then();
@@ -220,10 +311,15 @@ function paySave(then) {
   }).catch(function () { finMsg('Could not reach the server. Your changes may not have been saved.'); return false; });
 }
 
+function payTotalsText(t) {
+  if (PAY.run.oneOff) return t.staffPaid + ' people, file total <strong>' + finMoney(t.fileTotal) + '</strong>, narration <strong>' + escapeHtml(PAY.run.run.narration) + '</strong>';
+  return t.staffPaid + ' staff, net salaries <strong>' + finMoney(t.net) + '</strong>, Cooperative <strong>' + finMoney(t.cooperative) +
+    '</strong>, file total <strong>' + finMoney(t.fileTotal) + '</strong>';
+}
+
 function paySubmit() {
   var t = payTotals(PAY.run.lines), runId = PAY.run.run.id;
-  finAsk('Submit <strong>' + escapeHtml(PAY.run.run.label) + '</strong> for approval? ' + t.staffPaid + ' staff, net salaries <strong>' + finMoney(t.net) +
-    '</strong>, Cooperative <strong>' + finMoney(t.cooperative) + '</strong>, file total <strong>' + finMoney(t.fileTotal) + '</strong>. It cannot be changed while it waits for approval.', 'Save & submit', function () {
+  finAsk('Submit <strong>' + escapeHtml(PAY.run.run.label) + '</strong> for approval? ' + payTotalsText(t) + '. It cannot be changed while it waits for approval.', 'Save & submit', function () {
     paySave(function () {
       return call('payroll.submitRun', { runId: runId }).then(function (r) {
         finSet('finConfirm', '');
@@ -241,8 +337,7 @@ function paySubmit() {
 
 function payApprove() {
   var t = payTotals(PAY.run.lines), runId = PAY.run.run.id;
-  finAsk('Approve <strong>' + escapeHtml(PAY.run.run.label) + '</strong>: ' + t.staffPaid + ' staff, net salaries <strong>' + finMoney(t.net) + '</strong>, Cooperative <strong>' +
-    finMoney(t.cooperative) + '</strong>, file total <strong>' + finMoney(t.fileTotal) + '</strong>? The payment file will be emailed to the Head of IT.', 'Approve & send', function () {
+  finAsk('Approve <strong>' + escapeHtml(PAY.run.run.label) + '</strong>: ' + payTotalsText(t) + '? The payment file will be emailed to the Head of IT.', 'Approve & send', function () {
     call('payroll.approveRun', { runId: runId }).then(function (r) {
       finSet('finConfirm', '');
       if (!r || !r.success) {
@@ -285,6 +380,14 @@ function payDownloadFile() {
 /* The month in the Bursar's own layout, for her records. */
 function payDownloadCsv() {
   var r = PAY.run, t = payTotals(r.lines);
+  if (r.oneOff) {
+    var orows = r.lines.map(function (l) {
+      return [l.name, l.bankName, l.accountNo, l.outsider ? 'No' : 'Yes', payN(l.gross), payN(l.tax), payN(l.other), l.otherNote, l.pay ? payNet(l) : 0, l.pay ? 'Yes' : 'No'];
+    });
+    orows.push(['TOTAL', '', '', '', t.gross, t.tax, t.other, '', t.net, '']);
+    finDownloadCsv('payroll_' + r.run.id, ['Name', 'Bank', 'Account', 'On staff register', 'Amount', 'Tax', 'Other deduction', 'Note', 'Net', 'Paid'], orows);
+    return;
+  }
   var rows = r.lines.map(function (l) {
     return [l.name, payN(l.gross), payN(l.tax), payN(l.cfTotal), payN(l.cfPaid), payN(l.cfCurrent), payOutstanding(l), payN(l.welfare), payN(l.other), l.otherNote, l.pay ? payNet(l) : 0, l.pay ? 'Yes' : 'No'];
   });
@@ -300,6 +403,38 @@ function payLeave(go) {
     return;
   }
   go();
+}
+
+/* ---------- one-off: adding and removing people ---------- */
+
+function payNewLine(extra) {
+  return Object.assign({ pay: true, gross: '', tax: '', other: '', otherNote: '', cfTotal: 0, cfPaid: 0, cfCurrent: 0, welfare: 0, isNewLine: true }, extra);
+}
+function payAddStaff(all) {
+  var r = PAY.run, have = {};
+  r.lines.forEach(function (l) { if (!l.outsider) have[l.staffId] = true; });
+  var pick = all ? r.registerStaff.filter(function (s) { return s.status === 'Active' && !have[s.id]; })
+    : r.registerStaff.filter(function (s) { return s.id === $('payAddStaff').value; });
+  if (!pick.length) { finMsg(all ? 'Everyone active is already in this payment.' : 'Choose a person to add.'); return; }
+  pick.forEach(function (s) {
+    r.lines.push(payNewLine({ staffId: s.id, name: s.name, bankName: s.bankName, bankCode: s.bankCode, accountNo: s.accountNo, leftStaff: s.status !== 'Active' }));
+  });
+  finMsg(''); PAY.dirty = true; payRenderRun();
+}
+function payAddOther() {
+  var name = $('payOtherName').value.trim().replace(/\s+/g, ' '), bank = $('payOtherBank').value.trim(), acct = $('payOtherAcct').value.replace(/\s+/g, '');
+  var b = PAY.run.banks.find(function (x) { return x.name === bank; });
+  if (name.length < 3) { finMsg('Enter the name exactly as it is on the bank account.'); return; }
+  if (!b) { finMsg('Choose the bank from the list.'); return; }
+  if (!/^\d{10}$/.test(acct)) { finMsg('The account number must be exactly 10 digits.'); return; }
+  var reg = PAY.run.registerStaff.find(function (s) { return s.accountNo === acct && s.bankCode === b.code && s.status === 'Active'; });
+  if (reg) { finMsg('That account belongs to ' + reg.name + ' on the staff register. Add them from the register instead.'); return; }
+  PAY.run.lines.push(payNewLine({ staffId: '', outsider: true, name: name, bankName: bank, bankCode: b.code, accountNo: acct }));
+  finMsg(''); PAY.dirty = true; payRenderRun();
+}
+function payRemoveLine(i) {
+  PAY.run.lines.splice(i, 1);
+  PAY.dirty = true; payRenderRun();
 }
 
 /* ---------- staff register ---------- */
@@ -374,6 +509,11 @@ function payOnClick(e) {
   var a = b.getAttribute('data-pay');
   switch (a) {
     case 'start': payStart(); break;
+    case 'start-oneoff': payStartOneOff(); break;
+    case 'add-staff': payAddStaff(false); break;
+    case 'add-all': payAddStaff(true); break;
+    case 'add-other': payAddOther(); break;
+    case 'remove-line': payRemoveLine(Number(b.getAttribute('data-i'))); break;
     case 'staff': PAY.editStaffId = ''; payLoadStaff(); break;
     case 'back': payLeave(function () { finMsg(''); finSet('finConfirm', ''); PAY.filter = ''; payLoadOverview(); }); break;
     case 'save': paySave(); break;
@@ -404,6 +544,9 @@ function payOnClick(e) {
 function payOnInput(e) {
   if (FIN.sub !== 'payroll') return;
   var t = e.target;
+  if (t.id === 'payOneNarr') { PAY.narrEdited = true; return; }
+  if (t.id === 'payRunTitle' && PAY.run) { PAY.run.run.title = t.value; PAY.dirty = true; return; }
+  if (t.id === 'payRunNarr' && PAY.run) { PAY.run.run.narration = t.value.toUpperCase(); PAY.dirty = true; return; }
   if (t.id === 'paySearch') {
     PAY.filter = t.value.trim().toLowerCase();
     PAY.run.lines.forEach(function (l, i) {
@@ -423,6 +566,12 @@ function payOnInput(e) {
 function payOnChange(e) {
   if (FIN.sub !== 'payroll') return;
   var t = e.target;
+  if (t.id === 'payOneStart') { $('payOneEachWrap').classList.toggle('hidden', t.value !== 'all'); return; }
+  if (t.id === 'payOneMonth' && !PAY.narrEdited) {
+    var v = (t.value || '').split('-');
+    if (v.length === 2) $('payOneNarr').value = payDefaultNarration(Number(v[0]), Number(v[1]));
+    return;
+  }
   if (t.getAttribute && t.getAttribute('data-pay-f') === 'pay' && PAY.run) {
     var i = Number(t.getAttribute('data-i'));
     PAY.run.lines[i].pay = t.checked; PAY.dirty = true; payRefreshRow(i);
