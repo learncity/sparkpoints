@@ -6,7 +6,9 @@
 var FIN = {
   sub: 'overview', session: '', term: '', canEdit: false, sessions: [],
   overview: null, students: [], filter: { query: '', className: '', owingOnly: false, status: '' },
-  ledger: null, report: null, reportRange: null, schedule: null, invoicePreview: null, wired: false
+  ledger: null, report: null, reportRange: null, schedule: null, wired: false,
+  chargePreview: null, resetPreview: null, newPupils: null, invList: null, invSendPlan: null, sending: false,
+  awards: null, awardSession: '', ledgerInvoice: null
 };
 
 function finMoney(n) {
@@ -56,7 +58,8 @@ function initFeesTab() {
 }
 
 function finBuildShell() {
-  var subs = [['overview', 'Overview'], ['students', 'Students'], ['report', 'Payments report'], ['schedule', FIN.canEdit ? 'Fee schedule & invoices' : 'Fee schedule']];
+  var subs = [['overview', 'Overview'], ['students', 'Students'], ['invoices', 'Invoices'], ['awards', 'Scholarships'], ['report', 'Payments report'],
+    ['schedule', FIN.canEdit ? 'New term' : 'Fee schedule']];
   /* Payroll (payroll.js): Bursar, Head of IT and Head of School only. */
   if (typeof payAllowed === 'function' && payAllowed()) subs.push(['payroll', 'Payroll']);
   $('feesTab').innerHTML =
@@ -89,6 +92,8 @@ function finGoSub(name) {
   else if (name === 'students') finLoadStudents();
   else if (name === 'report') finRenderReport();
   else if (name === 'payroll') payShow();
+  else if (name === 'invoices') finLoadInvoices();
+  else if (name === 'awards') finLoadAwards();
   else finLoadSchedule();
 }
 
@@ -213,7 +218,7 @@ function finRenderLedger() {
       '<table class="finTable"><tbody>' + lines.map(function (l) {
         return '<tr><td>' + escapeHtml(l.description) + '</td><td style="text-align:right">' + finMoney(l.amount) + '</td>' +
           (E && l.amount > 0 && l.source.indexOf('Reversal') !== 0 ? '<td><button type="button" class="linkBtn" data-fin="rev-charge" data-id="' + escapeHtml(l.id) + '">Reverse</button></td>' : '<td></td>') + '</tr>';
-      }).join('') + '</tbody></table></details>';
+      }).join('') + '</tbody></table>' + (E ? finLedgerTermTools(t, lines) : '') + '</details>';
   }).join('') || '<p class="subtitle">No charges yet.</p>';
 
   var disc = r.discounts.length ? r.discounts.map(function (d) {
@@ -244,7 +249,7 @@ function finRenderLedger() {
     '<label>Note<input id="finDiscNote" type="text" maxlength="200" placeholder="Required if reason is Other"></label>' +
     '<button type="button" data-fin="disc-review">Review discount</button></div>' +
     '<h3>Add a charge (meals, shuttle, other)</h3><div class="finForm">' +
-    '<label>Item<select id="finChargeItem"><option value="MEA">Meals</option><option value="SHT">Shuttle</option><option value="ASC">After School Care</option><option value="ASL">After School Lessons</option><option value="BAL">Ballet</option><option value="KAR">Karate</option><option value="COD">Coding</option><option value="EXT">Extra Tuition / Lessons</option><option value="EXC">Excursion</option><option value="OTH">Other charge</option></select></label>' +
+    '<label>Item<select id="finChargeItem"><option value="MEA">Meals</option><option value="SHT">Shuttle</option><option value="ASC">After School Care</option><option value="ASL">After School Lessons</option><option value="BAL">Ballet</option><option value="KAR">Karate</option><option value="COD">Coding</option><option value="EXT">Extra Tuition / Lessons</option><option value="EXC">Excursion</option><option value="JSC">NECO - JSCE</option><option value="WXT">WAEC - WASSCE (External)</option><option value="WIN">WAEC - WASSCE (Internal)</option><option value="NSC">NECO - SSCE</option><option value="OTH">Other charge</option></select></label>' +
     '<label>Amount (₦)<input id="finChargeAmount" type="number" min="1" step="any" inputmode="decimal"></label>' +
     '<label>Note<input id="finChargeNote" type="text" maxlength="200"></label>' +
     '<label class="check"><input type="checkbox" id="finChargeRecurring"> Repeat every term</label>' +
@@ -253,13 +258,16 @@ function finRenderLedger() {
     '<label>Learner<select id="finProfLearner"><option' + (s.learnerType === 'New' ? ' selected' : '') + '>New</option><option' + (s.learnerType === 'Returning' ? ' selected' : '') + '>Returning</option></select></label>' +
     (/^SSS/.test(s.className) ? '<label>Track<select id="finProfTrack"><option' + (s.track === 'Science' ? ' selected' : '') + '>Science</option><option' + (s.track === 'Arts & Commercial' ? ' selected' : '') + '>Arts &amp; Commercial</option></select></label>' : '') +
     '<label>Status<select id="finProfStatus"><option' + (s.status === 'Active' ? ' selected' : '') + '>Active</option><option' + (s.status === 'Withdrawn' ? ' selected' : '') + '>Withdrawn</option></select></label>' +
+    '<label>Joined<select id="finProfJoined">' + finJoinedOptions(s.joined) + '</select></label>' +
     '<label>Notes<input id="finProfNotes" type="text" maxlength="300" value="' + escapeHtml(r.notes) + '"></label>' +
     '<label>Parent email(s)<input id="finProfEmail" type="text" maxlength="200" placeholder="up to 3, separated by commas" value="' + escapeHtml(r.parentEmail) + '" style="min-width:260px"></label>' +
     '<button type="button" data-fin="profile-save">Save profile</button></div>' +
-    '<p class="subtitle">Fee column: ' + escapeHtml(s.variant || 'not set') + (r.profileSource ? ' — ' + escapeHtml(r.profileSource) : '') + '</p>';
+    '<p class="subtitle">Fee column: ' + escapeHtml(s.variant || 'not set') + (r.profileSource ? ' — ' + escapeHtml(r.profileSource) : '') +
+    '. Joined: ' + escapeHtml(s.joined || 'on the books before joining dates were recorded') +
+    '. A pupil who joined this session and is first charged after Term 1 pays the annual fees too.</p>';
 
   finSet('finBody',
-    '<button type="button" class="linkBtn" data-fin="back">&larr; Back to students</button>' +
+    '<button type="button" class="linkBtn" data-fin="back">&larr; Back</button>' +
     '<h3 style="margin-bottom:2px">' + escapeHtml(s.name) + '</h3>' +
     '<p class="subtitle">' + escapeHtml(s.id) + ' — ' + escapeHtml(s.className) + (s.status === 'Withdrawn' ? ' — withdrawn' : '') +
     (E ? ' — parent email: ' + (r.parentEmail ? escapeHtml(r.parentEmail) : '<strong style="color:#4338CA">none on file (receipts cannot be emailed)</strong>') : '') + '</p>' +
@@ -267,11 +275,15 @@ function finRenderLedger() {
     '<div class="statCard"><span class="statLabel">Discounts</span><span class="statValue">' + finMoney(s.discounts) + '</span></div>' +
     '<div class="statCard"><span class="statLabel">Paid</span><span class="statValue good">' + finMoney(s.paid) + '</span></div>' +
     '<div class="statCard"><span class="statLabel">Balance</span><span class="statValue ' + (s.balance > 0 ? 'bad' : 'good') + '">' + finMoney(s.balance) + '</span></div></div>' +
-    '<button type="button" data-fin="dl-ledger">Download statement (CSV)</button>' +
+    '<div class="finForm" style="margin-top:8px">' +
+    (E ? '<button type="button" data-fin="led-charge">Charge for ' + escapeHtml(FIN.session + ' ' + FIN.term) + '</button>' : '') +
+    '<button type="button" data-fin="led-invoice">Invoice for ' + escapeHtml(FIN.session + ' ' + FIN.term) + '</button>' +
+    '<button type="button" data-fin="dl-ledger">Download statement (CSV)</button></div>' +
+    '<div id="finLedgerOut"></div>' +
     '<h3>Charges by term</h3>' + termHtml +
     '<h3>Discounts</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Term</th><th>Amount</th><th>Reason</th><th>Approved by</th><th></th></tr></thead><tbody>' + disc + '</tbody></table></div>' +
     '<h3>Payments</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Receipt</th><th>Status</th><th></th></tr></thead><tbody>' + pays + '</tbody></table></div>' +
-    forms);
+    finLedgerAwardsHtml(r) + forms);
 }
 
 /* ---------- confirm step ---------- */
@@ -328,10 +340,28 @@ function finChargeReview() {
     call('finAddCharge', { studentId: s.id, itemCode: code, amount: amount, note: note, recurring: rec, session: FIN.session, term: FIN.term }).then(function (r) { finDone(r, 'Charge added.', s.id); }).catch(finFail);
   });
 }
+/* Joined choices: not recorded, or a term of the session being viewed, the
+   one after it, or whatever the pupil already has. */
+function finJoinedOptions(current) {
+  var sessions = [], add = function (x) { if (x && sessions.indexOf(x) === -1) sessions.push(x); };
+  var cs = (current || '').split(' ')[0];
+  add(cs); add(FIN.session); add(finNextTerm(FIN.session, 'Term 3').session);
+  sessions.sort();
+  var opts = '<option value="">Not recorded (on the books before)</option>';
+  if (current && !/ Term [123]$/.test(current)) opts += '<option selected>' + escapeHtml(current) + '</option>';
+  sessions.forEach(function (x) {
+    ['Term 1', 'Term 2', 'Term 3'].forEach(function (t) {
+      var v = x + ' ' + t;
+      opts += '<option' + (v === current ? ' selected' : '') + '>' + escapeHtml(v) + '</option>';
+    });
+  });
+  return opts;
+}
 function finProfileSave() {
   var s = FIN.ledger.student;
   var track = $('finProfTrack') ? $('finProfTrack').value : s.track;
-  call('finUpdateStudent', { studentId: s.id, learnerType: $('finProfLearner').value, track: track, status: $('finProfStatus').value, notes: $('finProfNotes').value.trim(), parentEmail: $('finProfEmail').value.trim() })
+  call('finUpdateStudent', { studentId: s.id, learnerType: $('finProfLearner').value, track: track, status: $('finProfStatus').value, notes: $('finProfNotes').value.trim(), parentEmail: $('finProfEmail').value.trim(),
+    joined: $('finProfJoined') ? $('finProfJoined').value : undefined })
     .then(function (r) { finDone(r, 'Profile saved. Fee column: ' + (r && r.variant) + '.', s.id); }).catch(finFail);
 }
 function finAskReason(label, yes, run) {
@@ -385,22 +415,61 @@ function finRenderReportOut() {
     '<p class="subtitle">Reversed payments appear with their reversal, so the total is net.</p>');
 }
 
-/* ---------- fee schedule + invoices ---------- */
+/* ---------- printing ----------
+   The window is opened at the moment of the click, before the server answers,
+   because a browser blocks a window opened later. If it is blocked anyway, the
+   page is downloaded instead, to be opened and printed from there. */
+
+function finPrintWindow() {
+  var w = null;
+  try { w = window.open('', '_blank'); } catch (e) { w = null; }
+  if (w) { try { w.document.write('<p style="font-family:sans-serif;padding:20px">Preparing invoices...</p>'); } catch (e2) { /* ignore */ } }
+  return w;
+}
+function finPrintInto(w, html, name) {
+  if (w && !w.closed) { w.document.open(); w.document.write(html); w.document.close(); return; }
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  a.download = (name || 'invoices') + '_' + finTodayStr() + '.html';
+  document.body.appendChild(a); a.click(); a.remove();
+  finMsg('Your browser blocked the print window, so the invoices were downloaded instead. Open the file and print it.', true);
+}
+
+function finTermKey() { return FIN.session + '|' + FIN.term; }
+function finTermOptions(id, sel, extra) {
+  var seen = {}, o = [];
+  (FIN.sessions || []).concat(extra || []).concat([{ session: FIN.session, term: FIN.term }]).forEach(function (s) {
+    if (!s || !s.session) return;
+    var k = s.session + '|' + s.term; if (!seen[k]) { seen[k] = 1; o.push(k); }
+  });
+  o.sort();
+  return '<select id="' + id + '" aria-label="Session and term">' + o.map(function (k) {
+    return '<option value="' + escapeHtml(k) + '"' + (k === sel ? ' selected' : '') + '>' + escapeHtml(k.replace('|', ' — ')) + '</option>';
+  }).join('') + '</select>';
+}
+function finNextTerm(session, term) {
+  var i = ['Term 1', 'Term 2', 'Term 3'].indexOf(term);
+  if (i > -1 && i < 2) return { session: session, term: ['Term 1', 'Term 2', 'Term 3'][i + 1] };
+  var m = /^(\d{4})\/(\d{4})$/.exec(session || '');
+  return m ? { session: (Number(m[1]) + 1) + '/' + (Number(m[2]) + 1), term: 'Term 1' } : { session: session, term: term };
+}
+var FIN_SCOPE_LABEL = { 'All fees': 'All fees', TUI: 'Tuition', 'TUI,EXL': 'Tuition and extra lessons', EXL: 'Extra lessons' };
+function finScopeLabel(s) { return FIN_SCOPE_LABEL[s] || s; }
+function finAwardAmount(a) { return a.type === 'Percentage' ? a.percent + '%' : finMoney(a.amount) + ' a term'; }
+
+/* ---------- new term (fee schedule, new pupils, charging, reset) ---------- */
 
 function finLoadSchedule() {
   finSet('finBody', '<p class="subtitle">Loading...</p>');
   call('finGetFeeSchedule', { session: FIN.session, term: FIN.term }).then(function (r) {
     if (!r || !r.success) { finSet('finBody', ''); finMsg((r && r.error) || 'Could not load the fee schedule.'); return; }
-    FIN.schedule = r; FIN.canEdit = !!r.canEdit; finRenderSchedule();
+    FIN.schedule = r; FIN.canEdit = !!r.canEdit; FIN.chargePreview = null; FIN.resetPreview = null; finRenderSchedule();
+    if (FIN.canEdit) finLoadNewPupils();
   }).catch(function () { finSet('finBody', ''); finMsg('Could not reach the server.'); });
 }
+
 function finRenderSchedule() {
-  var r = FIN.schedule, E = FIN.canEdit;
-  var termOpts = function (id, sel) {
-    var seen = {}, o = [];
-    FIN.sessions.concat([{ session: r.session, term: r.term }]).forEach(function (s) { var k = s.session + '|' + s.term; if (!seen[k]) { seen[k] = 1; o.push(k); } });
-    return '<select id="' + id + '">' + o.map(function (k) { return '<option value="' + escapeHtml(k) + '"' + (k === sel ? ' selected' : '') + '>' + escapeHtml(k.replace('|', ' — ')) + '</option>'; }).join('') + '</select>';
-  };
+  var r = FIN.schedule, E = FIN.canEdit, k = r.session + '|' + r.term;
   var codeOpts = r.itemList.map(function (i) { return '<option value="' + escapeHtml(i.code) + '">' + escapeHtml(i.name) + '</option>'; }).join('');
   var variants = r.variants.map(function (v) {
     return '<details><summary><strong>' + escapeHtml(v.variant) + '</strong> — ' + finMoney(v.total) + '</summary><table class="finTable"><tbody>' + v.items.map(function (i) {
@@ -408,28 +477,510 @@ function finRenderSchedule() {
     }).join('') + '</tbody></table>' +
       (E ? '<div class="finForm"><label>Add item<select data-fin-newcode="' + escapeHtml(v.variant) + '">' + codeOpts + '</select></label><label>Amount<input type="number" min="1" step="any" data-fin-newamt="' + escapeHtml(v.variant) + '" style="width:110px"></label><button type="button" data-fin="add-item" data-variant="' + escapeHtml(v.variant) + '">Add</button></div>' : '') + '</details>';
   }).join('') || '<p class="subtitle">No fee schedule has been set up for this term.</p>';
-  var tools = !E ? '' :
-    '<h3>Invoices for a term</h3><div class="finForm"><label>Term' + termOpts('finInvTerm', r.session + '|' + r.term) + '</label><button type="button" data-fin="inv-preview">Preview invoices</button></div><div id="finInvOut"></div>' +
-    '<h3>Start a new term</h3><p class="subtitle">Copy a term\'s fees as the starting point, then change any amount above.</p><div class="finForm">' +
-    '<label>Copy from' + termOpts('finCopyFrom', r.session + '|' + r.term) + '</label><label>To session<input id="finCopyToSession" placeholder="2026/2027" style="width:110px"></label>' +
-    '<label>To term<select id="finCopyToTerm"><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label><button type="button" data-fin="copy-sched">Copy fees</button></div>' +
-    '<h3>Current term</h3><div class="finForm"><label>Session<input id="finCurSession" value="' + escapeHtml(FIN.session) + '" style="width:110px"></label><label>Term<select id="finCurTerm"><option' + (FIN.term === 'Term 1' ? ' selected' : '') + '>Term 1</option><option' + (FIN.term === 'Term 2' ? ' selected' : '') + '>Term 2</option><option' + (FIN.term === 'Term 3' ? ' selected' : '') + '>Term 3</option></select></label><button type="button" data-fin="set-current">Set current term</button></div>';
-  finSet('finBody',
-    '<div style="margin-bottom:8px">' + termOpts('finSchedTerm', r.session + '|' + r.term) + '</div>' +
-    '<p class="subtitle">' + (E ? 'Changing an amount affects invoices generated from now on. Invoices already issued keep the amount they were issued at.' : 'Fee amounts for the selected term.') + '</p>' + variants + tools);
+
+  var step = function (n, title, body) {
+    return '<div style="border-left:4px solid #004AAD;padding:2px 0 2px 12px;margin:18px 0"><h3 style="margin:4px 0">' + n + '. ' + title + '</h3>' + body + '</div>';
+  };
+  var nxt = finNextTerm(r.session, r.term);
+  var html = '<div style="margin-bottom:8px">' + finTermOptions('finSchedTerm', k) + '</div>' +
+    '<p class="subtitle">' + (E ? 'Setting up <strong>' + escapeHtml(r.session + ', ' + r.term) + '</strong>. Work down the steps in order — each depends on the one before it.'
+      : 'Fee amounts for the selected term.') + '</p>';
+
+  if (E) {
+    html += step(1, 'Set the current term', '<p class="subtitle">Everything you record from now on — payments, discounts, charges — is filed under this term.</p>' +
+      '<div class="finForm"><label>Session<input id="finCurSession" value="' + escapeHtml(r.session) + '" style="width:110px"></label><label>Term<select id="finCurTerm">' +
+      ['Term 1', 'Term 2', 'Term 3'].map(function (t) { return '<option' + (t === r.term ? ' selected' : '') + '>' + t + '</option>'; }).join('') +
+      '</select></label><button type="button" data-fin="set-current">Set current term</button></div>');
+    html += step(2, 'Fee schedule', '<p class="subtitle">Copy the previous term, then change what is different. Changing an amount only affects charges made from then on.</p>' +
+      variants + '<div class="finForm"><label>Copy from' + finTermOptions('finCopyFrom', k) + '</label><label>To session<input id="finCopyToSession" value="' + escapeHtml(nxt.session) + '" style="width:110px"></label>' +
+      '<label>To term<select id="finCopyToTerm">' + ['Term 1', 'Term 2', 'Term 3'].map(function (t) { return '<option' + (t === nxt.term ? ' selected' : '') + '>' + t + '</option>'; }).join('') +
+      '</select></label><button type="button" data-fin="copy-sched">Copy fees</button></div>');
+    html += step(3, 'Scholarships', '<p class="subtitle">End what should end and grant what should start <strong>before</strong> charging — an award added afterwards does not reach a pupil already charged.</p>' +
+      '<button type="button" data-fin-sub="awards">Review scholarships</button>');
+    html += step(4, 'The school roll', '<p class="subtitle">Bring the fee records up to date with the school roll: class moves, New pupils becoming Returning at a new school year, and pupils who have left. Then create fee records for anyone new.</p>' +
+      '<button type="button" data-fin="roll-preview">Check the school roll</button><div id="finRollOut"></div>' +
+      '<h4 style="margin:14px 0 4px 0">Pupils with no fee record</h4><div id="finNewPupils"><p class="subtitle">Checking the school roll...</p></div>');
+    html += step(5, 'Charge the term', '<p class="subtitle">Preview first. Nothing is charged until you press the second button.</p>' +
+      '<button type="button" data-fin="chg-preview">Preview the charge for ' + escapeHtml(r.session + ' ' + r.term) + '</button><div id="finChgOut"></div>');
+    html += step(6, 'Send invoices', '<p class="subtitle">Once the term is charged, send every family its invoice.</p><button type="button" data-fin-sub="invoices">Go to Invoices</button>');
+    html += '<div style="border:2px solid #9b1c1c;border-radius:8px;padding:10px 14px;margin:26px 0 10px 0"><h3 style="margin:4px 0;color:#9b1c1c">Reset this term</h3>' +
+      '<p class="subtitle">Only if the term was charged wrongly — the wrong schedule, wrong amounts, an award missed for many pupils. It reverses every charge the charge run made for ' +
+      escapeHtml(r.session + ' ' + r.term) + ' and cancels the scholarship deductions it applied, so you can put things right and charge again. Payments, charges you added by hand and one-off discounts are not touched.</p>' +
+      '<label class="check"><input type="checkbox" id="finResetSched"> Also remove this term’s fee schedule, so it can be copied again (a copy is kept)</label> ' +
+      '<button type="button" data-fin="reset-preview">Preview the reset</button><div id="finResetOut"></div></div>';
+  } else {
+    html += variants +
+      '<h3>Charge preview</h3><p class="subtitle">See what charging this term would do. Only the Bursar can charge.</p>' +
+      '<button type="button" data-fin="chg-preview">Preview the charge for ' + escapeHtml(r.session + ' ' + r.term) + '</button><div id="finChgOut"></div>';
+  }
+  finSet('finBody', html);
 }
-function finInvPreview() {
-  var v = $('finInvTerm').value.split('|');
-  finSet('finInvOut', '<p class="subtitle">Working out the preview...</p>');
-  call('finGenerateInvoices', { session: v[0], term: v[1], preview: true }).then(function (r) {
-    if (!r || !r.success) { finSet('finInvOut', ''); finMsg((r && r.error) || 'Could not preview.'); return; }
-    FIN.invoicePreview = { session: v[0], term: v[1], summary: r.summary }; finMsg('');
-    var s = r.summary;
-    finSet('finInvOut', '<p><strong>' + s.students + '</strong> students would be invoiced <strong>' + finMoney(s.total) + '</strong> in ' + s.lines + ' lines for ' + escapeHtml(v[0] + ' ' + v[1]) + '. ' +
-      s.alreadyInvoiced + ' already invoiced and skipped; ' + s.noVariant + ' have no fee profile.' +
-      (s.noSchedule.length ? '<br><strong style="color:#BE123C">' + s.noSchedule.length + ' have a fee column with no schedule for this term and will not be invoiced.</strong>' : '') + '</p>' +
-      (s.students > 0 ? '<button type="button" data-fin="inv-generate">Generate these invoices</button>' : ''));
-  }).catch(function () { finSet('finInvOut', ''); finMsg('Could not reach the server.'); });
+
+/* step 4: pupils on the school roll with no fee record */
+function finLoadNewPupils() {
+  call('finListNewPupils', {}).then(function (r) {
+    if (!r || !r.success) { finSet('finNewPupils', '<p class="error">' + escapeHtml((r && r.error) || 'Could not check the school roll.') + '</p>'); return; }
+    FIN.newPupils = r.pupils; finRenderNewPupils();
+  }).catch(function () { finSet('finNewPupils', '<p class="error">Could not reach the server.</p>'); });
+}
+function finRenderNewPupils() {
+  var list = FIN.newPupils || [];
+  if (!list.length) { finSet('finNewPupils', '<p class="subtitle">Every pupil on the school roll has a fee record.</p>'); return; }
+  finSet('finNewPupils', '<p><strong>' + list.length + '</strong> pupil' + (list.length === 1 ? ' is' : 's are') + ' on the school roll with no fee record, so they cannot be charged yet. ' +
+    'Choose New or Returning (and the track for SSS) and create the record. A pupil joining after Term 1 is charged the annual fees when the term is charged.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Learner</th><th>Track</th><th></th></tr></thead><tbody>' +
+    list.map(function (p) {
+      return '<tr><td>' + escapeHtml(p.name) + '<div class="subtitle" style="font-size:12px">' + escapeHtml(p.id) + (p.hasEmail ? '' : ' — no parent email') + '</div></td><td>' + escapeHtml(p.className) + '</td>' +
+        '<td><select data-np-learner="' + escapeHtml(p.id) + '"><option>New</option><option>Returning</option></select></td>' +
+        '<td>' + (p.needsTrack ? '<select data-np-track="' + escapeHtml(p.id) + '"><option value="">Choose...</option><option>Science</option><option>Arts &amp; Commercial</option></select>' : '') + '</td>' +
+        '<td><button type="button" data-fin="np-create" data-id="' + escapeHtml(p.id) + '">Create fee record</button></td></tr>';
+    }).join('') + '</tbody></table></div>');
+}
+function finNewPupilCreate(id) {
+  var p = (FIN.newPupils || []).find(function (x) { return x.id === id; });
+  var learner = document.querySelector('[data-np-learner="' + id.replace(/"/g, '\\"') + '"]').value;
+  var t = document.querySelector('[data-np-track="' + id.replace(/"/g, '\\"') + '"]');
+  var track = t ? t.value : '';
+  if (p && p.needsTrack && !track) { finMsg('Choose Science or Arts & Commercial for ' + p.name + '.'); return; }
+  finAsk('Create a fee record for <strong>' + escapeHtml(p ? p.name : id) + '</strong> (' + escapeHtml(p ? p.className : '') + ') as a <strong>' + escapeHtml(learner) + '</strong> pupil' +
+    (track ? ', ' + escapeHtml(track) : '') + '? Nothing is charged yet.', 'Create', function () {
+    call('finCreateProfile', { studentId: id, learnerType: learner, track: track, session: FIN.schedule.session, term: FIN.schedule.term }).then(function (r) {
+      finSet('finConfirm', '');
+      if (!r || !r.success) { finMsg((r && r.error) || 'Not created.'); return; }
+      FIN.newPupils = FIN.newPupils.filter(function (x) { return x.id !== id; });
+      finRenderNewPupils();
+      finMsg('Fee record created' + (r.variant ? ' on ' + r.variant : ' — but no fee column matches the class, so they cannot be charged until that is sorted') + '.' +
+        (r.hasEmail ? '' : ' There is no parent email on the school roll; add one on the pupil\'s fee profile.'), !!r.variant);
+    }).catch(finFail);
+  });
+}
+
+/* step 4: the school roll -- class moves, New -> Returning, leavers */
+function finRollPreview() {
+  var r = FIN.schedule;
+  finSet('finRollOut', '<p class="subtitle">Comparing the fee records with the school roll...</p>');
+  call('finSyncRoll', { session: r.session, term: r.term, preview: true }).then(function (x) {
+    if (!x || !x.success) { finSet('finRollOut', '<p class="error">' + escapeHtml((x && x.error) || 'Could not check the school roll.') + '</p>'); return; }
+    FIN.roll = x; finRenderRoll();
+  }).catch(function () { finSet('finRollOut', '<p class="error">Could not reach the server.</p>'); });
+}
+function finRenderRoll() {
+  var x = FIN.roll, E = FIN.canEdit;
+  var nothing = !x.changes.length && !x.leavers.length;
+  var trackFor = {}; x.needsTrack.forEach(function (p) { trackFor[p.id] = true; });
+  var rowFor = function (c) {
+    var bits = [];
+    if (c.fromClass !== c.toClass) bits.push(escapeHtml(c.fromClass || '(none)') + ' → <strong>' + escapeHtml(c.toClass) + '</strong>');
+    if (c.fromLearner !== c.toLearner) bits.push(escapeHtml(c.fromLearner || '(blank)') + ' → <strong>' + escapeHtml(c.toLearner) + '</strong>');
+    if (c.previousName) bits.push('name was ' + escapeHtml(c.previousName));
+    var fee = trackFor[c.id]
+      ? (E ? '<select data-roll-track="' + escapeHtml(c.id) + '"><option value="">Choose track...</option><option>Science</option><option>Arts &amp; Commercial</option></select>' : '<span style="color:#BE123C">needs a track</span>')
+      : (c.fromVariant !== c.toVariant ? escapeHtml(c.fromVariant || '(none)') + ' → ' + escapeHtml(c.toVariant || '(none)') : escapeHtml(c.toVariant));
+    return '<tr><td>' + escapeHtml(c.name) + '<div class="subtitle" style="font-size:12px">' + escapeHtml(c.id) + '</div></td><td>' + (bits.join('<br>') || '—') + '</td><td>' + fee +
+      (c.chargedAtOldRate ? '<div style="color:#BE123C;font-size:12px">Already charged for this term at the old fee column</div>' : '') + '</td></tr>';
+  };
+  var html = '<p><strong>' + x.changes.length + '</strong> fee record' + (x.changes.length === 1 ? '' : 's') + ' to update: ' + x.classMoves + ' class move' + (x.classMoves === 1 ? '' : 's') +
+    ', ' + x.toReturning + ' New → Returning. <strong>' + x.leavers.length + '</strong> no longer on the school roll.</p>';
+  if (x.changes.length) {
+    html += '<details' + (x.changes.length <= 40 ? ' open' : '') + '><summary><strong>Changes (' + x.changes.length + ')</strong></summary><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Change</th><th>Fee column</th></tr></thead><tbody>' +
+      x.changes.map(rowFor).join('') + '</tbody></table></div></details>';
+  }
+  if (x.needsTrack.length) html += '<p style="color:#BE123C">' + x.needsTrack.length + ' pupil' + (x.needsTrack.length === 1 ? ' is' : 's are') + ' moving into SSS and need' + (x.needsTrack.length === 1 ? 's' : '') + ' a track. Choose it in the table; without one there is no fee column, so they cannot be charged.</p>';
+  if (x.noFeeColumn.length) html += '<details open><summary style="color:#BE123C"><strong>No fee column for their class (' + x.noFeeColumn.length + ')</strong></summary><ul>' +
+    x.noFeeColumn.map(function (p) { return '<li>' + escapeHtml(p.name) + ' — ' + escapeHtml(p.className) + '</li>'; }).join('') + '</ul><p class="subtitle">The class name on the roll does not match any fee column. Ask Head of IT to check it.</p></details>';
+  if (x.leavers.length) {
+    html += '<details' + (x.leavers.length <= 40 ? ' open' : '') + '><summary><strong>Not on the school roll (' + x.leavers.length + ')</strong></summary><ul>' +
+      x.leavers.map(function (l) { return '<li>' + escapeHtml(l.name) + ' — ' + escapeHtml(l.className) + (l.balance > 0 ? ' — owes ' + finMoney(l.balance) + ' (kept)' : '') + '</li>'; }).join('') + '</ul></details>' +
+      (x.suspiciousLeavers ? '<p class="error">More than half the pupils are missing from the school roll. That looks like a problem with the roll, not leavers. Ask Head of IT to check it before marking anyone withdrawn.</p>' :
+        (E ? '<label class="check"><input type="checkbox" id="finRollWithdraw" checked> Mark these pupils as Withdrawn (they keep their history and anything they owe)</label>' : ''));
+  }
+  if (x.chargedAtOldRate) html += '<p class="subtitle" style="color:#BE123C">' + x.chargedAtOldRate + ' of them ' + (x.chargedAtOldRate === 1 ? 'was' : 'were') + ' already charged for ' + escapeHtml(x.session + ' ' + x.term) + ' at the old fee column. Updating does not change that charge: undo their term charge on their page and charge them again.</p>';
+  if (x.withdrawnOnRoll.length) html += '<p class="subtitle">' + x.withdrawnOnRoll.length + ' pupil' + (x.withdrawnOnRoll.length === 1 ? ' is' : 's are') + ' marked Withdrawn here but still on the school roll: ' +
+    x.withdrawnOnRoll.slice(0, 20).map(function (p) { return escapeHtml(p.name); }).join(', ') + (x.withdrawnOnRoll.length > 20 ? '…' : '') + '. If one has come back, set them Active on their fee profile.</p>';
+  if (nothing) html = '<p class="subtitle">The fee records match the school roll: no class moves, nobody to make Returning, nobody missing from the roll.</p>' + html.replace(/^<p>.*?<\/p>/, '');
+  if (E && !nothing) html += '<button type="button" data-fin="roll-apply">Update the fee records</button>';
+  finSet('finRollOut', html);
+}
+function finRollApply() {
+  var x = FIN.roll, tracks = {}, missing = 0;
+  x.needsTrack.forEach(function (p) {
+    var el = document.querySelector('[data-roll-track="' + p.id.replace(/"/g, '\\"') + '"]');
+    if (el && el.value) tracks[p.id] = el.value; else missing++;
+  });
+  var w = $('finRollWithdraw'), withdraw = !!(w && w.checked);
+  finAsk('Update <strong>' + x.changes.length + '</strong> fee record' + (x.changes.length === 1 ? '' : 's') + ' from the school roll' +
+    (withdraw && x.leavers.length ? ' and mark <strong>' + x.leavers.length + '</strong> pupil' + (x.leavers.length === 1 ? '' : 's') + ' Withdrawn' : '') + '?' +
+    (missing ? ' ' + missing + ' pupil' + (missing === 1 ? '' : 's') + ' moving into SSS still ha' + (missing === 1 ? 's' : 've') + ' no track and will have no fee column until you set one.' : '') +
+    ' Nothing is charged.', 'Update', function () {
+    call('finSyncRoll', { session: x.session, term: x.term, preview: false, tracks: tracks, withdrawLeavers: withdraw }).then(function (r) {
+      finSet('finConfirm', '');
+      if (!r || !r.success) { finMsg((r && r.error) || 'Nothing was changed.'); return; }
+      finMsg(r.changed + ' fee record' + (r.changed === 1 ? '' : 's') + ' updated' + (r.withdrawn ? ', ' + r.withdrawn + ' marked Withdrawn' : '') + '.', true);
+      finRollPreview();
+    }).catch(finFail);
+  });
+}
+
+/* step 5: charge the term */
+function finChargePreview() {
+  var r = FIN.schedule;
+  finSet('finChgOut', '<p class="subtitle">Working out the preview...</p>');
+  call('finGenerateInvoices', { session: r.session, term: r.term, preview: true }).then(function (x) {
+    if (!x || !x.success) { finSet('finChgOut', ''); finMsg((x && x.error) || 'Could not preview.'); return; }
+    FIN.chargePreview = { session: r.session, term: r.term, summary: x.summary }; finMsg('');
+    var s = x.summary;
+    var list = function (title, items, fmt, warn) {
+      if (!items || !items.length) return '';
+      return '<details' + (warn ? ' open' : '') + '><summary' + (warn ? ' style="color:#BE123C"' : '') + '><strong>' + title + ' (' + items.length + ')</strong></summary><ul>' +
+        items.slice(0, 300).map(function (i) { return '<li>' + fmt(i) + '</li>'; }).join('') + '</ul></details>';
+    };
+    var who = function (i) { return escapeHtml(i.name) + ' — ' + escapeHtml(i.className || ''); };
+    var cards = '<div class="statGrid">' +
+      '<div class="statCard"><span class="statLabel">Pupils to charge</span><span class="statValue">' + s.students + '</span></div>' +
+      '<div class="statCard"><span class="statLabel">Gross charge</span><span class="statValue">' + finMoney(s.total) + '</span></div>' +
+      '<div class="statCard"><span class="statLabel">Scholarships</span><span class="statValue good">' + finMoney(s.scholarships) + '</span></div>' +
+      '<div class="statCard"><span class="statLabel">Net to collect</span><span class="statValue">' + finMoney(s.net) + '</span></div></div>';
+    finSet('finChgOut', cards +
+      '<p class="subtitle">Read the net figure. ' + s.alreadyInvoiced + ' already charged and left alone.</p>' +
+      list('New to the session — annual fees added', s.joiners, function (j) {
+        return who(j) + ': ' + finMoney(j.catchUp) + ' (' + escapeHtml(j.items.join(', ')) + ')' +
+          (j.examFlags.length ? '<br><span style="color:#BE123C">Not added: ' + escapeHtml(j.examFlags.join(', ')) + '. Add it with Add charge if they will sit the exam.</span>' : '');
+      }, true) +
+      (s.joiners && s.joiners.length ? '<p class="subtitle">Each of them joined this session and has not been charged before, so they pay the annual fees now.</p>' : '') +
+      list('Not charged for an earlier term — this term only', s.notChargedEarlier, who) +
+      (s.notChargedEarlier && s.notChargedEarlier.length ? '<p class="subtitle">These pupils were on the books before but have no charges for an earlier term this session (a child on a free place who was never billed, say). They are charged this term only. If one of them actually joined this term, set Joined on their fee profile and preview again.</p>' : '') +
+      list('Scholarship holders', s.scholarList, function (i) { return who(i) + ': ' + finMoney(i.charged) + ' less ' + finMoney(i.remitted) + ' = ' + finMoney(i.net); }) +
+      list('Award not applied — already charged', s.awardNotApplied, function (i) { return who(i) + ': ' + escapeHtml(i.awardId + ' ' + i.reason) + '. Apply it as a one-off discount.'; }, true) +
+      list('No fee column — profile incomplete', s.noVariantList, who, true) +
+      list('Fee column with no schedule for this term', s.noSchedule, function (i) { return escapeHtml(i.name) + ' — ' + escapeHtml(i.variant); }, true) +
+      (FIN.canEdit && s.students > 0 ? '<button type="button" data-fin="chg-run">Charge ' + s.students + ' pupil' + (s.students === 1 ? '' : 's') + '</button>' : ''));
+  }).catch(function () { finSet('finChgOut', ''); finMsg('Could not reach the server.'); });
+}
+function finChargeRun() {
+  var p = FIN.chargePreview, s = p.summary;
+  finAsk('Charge <strong>' + s.students + '</strong> pupil' + (s.students === 1 ? '' : 's') + ' for ' + escapeHtml(p.session + ' ' + p.term) + ': gross ' + finMoney(s.total) +
+    ', scholarships ' + finMoney(s.scholarships) + ', net <strong>' + finMoney(s.net) + '</strong>? Pupils already charged are left alone.', 'Charge the term', function () {
+    call('finGenerateInvoices', { session: p.session, term: p.term, preview: false }).then(function (r) {
+      finSet('finConfirm', '');
+      if (r && r.success) { finMsg('Charged ' + r.summary.students + ' pupils, net ' + finMoney(r.summary.net) + '. Next: send the invoices.', true); finSet('finChgOut', ''); }
+      else finMsg((r && r.error) || 'Not charged.');
+    }).catch(finFail);
+  });
+}
+
+/* reset (whole term, or one pupil from the pupil's page) */
+function finResetSummaryHtml(x) {
+  var paid = x.paidPupils ? '<li><strong>' + x.paidPupils + '</strong> pupil' + (x.paidPupils === 1 ? ' has' : 's have') + ' paid ' + finMoney(x.paidTotal) +
+    ' towards this term. Those payments stay, and show as credit until the term is charged again.</li>' : '';
+  return '<ul>' +
+    '<li>Reverse <strong>' + x.lines + '</strong> charge line' + (x.lines === 1 ? '' : 's') + ' totalling <strong>' + finMoney(x.charges) + '</strong>' + (x.studentId ? '' : ' for <strong>' + x.pupils + '</strong> pupils') + '</li>' +
+    '<li>Cancel <strong>' + x.deductions + '</strong> scholarship deduction' + (x.deductions === 1 ? '' : 's') + ' (' + finMoney(x.deductionTotal) + ')</li>' +
+    '<li>Mark <strong>' + x.invoicesWithdrawn + '</strong> invoice' + (x.invoicesWithdrawn === 1 ? '' : 's') + ' already sent as withdrawn. Families are not emailed now; the corrected invoice says it replaces the old one.</li>' +
+    paid +
+    (x.keptCharges ? '<li>Leave alone ' + x.keptCharges + ' charge line' + (x.keptCharges === 1 ? '' : 's') + ' added by hand or carried from the import.</li>' : '') +
+    (x.keptDiscounts ? '<li>Leave alone ' + x.keptDiscounts + ' one-off discount' + (x.keptDiscounts === 1 ? '' : 's') + '. Check them after charging again.</li>' : '') +
+    (x.scheduleRows ? '<li>Remove the <strong>' + x.scheduleRows + '</strong> fee schedule rows for this term (a copy is kept in SCHEDULE_ARCHIVE).</li>' : '') +
+    '</ul>';
+}
+function finResetPreview() {
+  var r = FIN.schedule, clear = $('finResetSched') && $('finResetSched').checked;
+  finSet('finResetOut', '<p class="subtitle">Working out what the reset would do...</p>');
+  call('finResetTerm', { session: r.session, term: r.term, clearSchedule: clear, preview: true }).then(function (x) {
+    if (!x || !x.success) { finSet('finResetOut', ''); finMsg((x && x.error) || 'Could not preview.'); return; }
+    FIN.resetPreview = { session: r.session, term: r.term, clear: clear, x: x };
+    if (!x.lines && !x.deductions && !x.scheduleRows) { finSet('finResetOut', '<p class="subtitle">There is nothing to reset: no charge run has charged ' + escapeHtml(r.session + ' ' + r.term) + '.</p>'); return; }
+    if (x.scheduleBlocked) { finSet('finResetOut', '<p class="error">' + escapeHtml(x.scheduleBlocked) + '</p>'); return; }
+    finSet('finResetOut', '<p>The reset would:</p>' + finResetSummaryHtml(x) +
+      '<div class="finForm"><label>Reason (required)<input id="finResetReason" type="text" maxlength="200" style="min-width:260px"></label>' +
+      '<label>Type <strong>' + escapeHtml(x.confirmText) + '</strong> to confirm<input id="finResetConfirm" type="text" autocomplete="off" style="min-width:180px"></label>' +
+      '<button type="button" class="danger" data-fin="reset-run">Reset the term</button></div>');
+  }).catch(function () { finSet('finResetOut', ''); finMsg('Could not reach the server.'); });
+}
+function finResetRun() {
+  var p = FIN.resetPreview, reason = $('finResetReason').value.trim(), conf = $('finResetConfirm').value.trim();
+  if (reason.length < 3) { finMsg('Give a reason for the reset.'); return; }
+  if (conf !== p.x.confirmText) { finMsg('Type ' + p.x.confirmText + ' exactly to confirm.'); return; }
+  finMsg('Resetting...', true);
+  call('finResetTerm', { session: p.session, term: p.term, clearSchedule: p.clear, preview: false, reason: reason, confirm: conf }).then(function (r) {
+    if (!r || !r.success) { finMsg((r && r.error) || 'Nothing was changed.'); return; }
+    finMsg(p.session + ' ' + p.term + ' reset: ' + r.lines + ' charge lines reversed for ' + r.pupils + ' pupils' + (r.scheduleRemoved ? ', fee schedule removed' : '') +
+      '. Put things right, then charge the term again and send the corrected invoices.', true);
+    FIN.sessions = []; finLoadSchedule();
+  }).catch(finFail);
+}
+
+/* ---------- invoices ---------- */
+
+function finLoadInvoices() {
+  finSet('finBody', '<p class="subtitle">Loading...</p>');
+  call('finListInvoices', { session: FIN.session, term: FIN.term }).then(function (r) {
+    if (!r || !r.success) { finSet('finBody', ''); finMsg((r && r.error) || 'Could not load invoices.'); return; }
+    FIN.invList = r; FIN.canEdit = !!r.canEdit; if (r.sessions && r.sessions.length) FIN.sessions = r.sessions; finRenderInvoices();
+  }).catch(function () { finSet('finBody', ''); finMsg('Could not reach the server.'); });
+}
+
+function finRenderInvoices() {
+  var r = FIN.invList, E = FIN.canEdit, c = r.counts;
+  var card = function (label, v, cls) { return '<div class="statCard"><span class="statLabel">' + label + '</span><span class="statValue ' + (cls || '') + '">' + v + '</span></div>'; };
+  var classOpts = '<option value="">The whole school</option>' + r.classes.map(function (x) { return '<option>' + escapeHtml(x) + '</option>'; }).join('');
+  var attention = r.attention.length ? '<h3>Needs attention</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Status</th><th>Due now</th></tr></thead><tbody>' +
+    r.attention.map(function (a) {
+      return '<tr data-fin-student="' + escapeHtml(a.id) + '" style="cursor:pointer"><td>' + escapeHtml(a.name) + '</td><td>' + escapeHtml(a.className) + '</td><td>' + escapeHtml(a.status) + '</td><td>' + finMoney(a.due) + '</td></tr>';
+    }).join('') + '</tbody></table></div><p class="subtitle">Open a pupil to fix their parent email, then send their invoice from their page.</p>' : '';
+  var rows = r.rows.map(function (a) {
+    return '<tr data-fin-student="' + escapeHtml(a.id) + '" style="cursor:pointer"><td>' + escapeHtml(a.name) + '</td><td>' + escapeHtml(a.className) + '</td><td>' + escapeHtml(a.invoiceNo) + '</td><td>' +
+      escapeHtml(a.status) + (a.changed ? ' <span title="The balance has changed since this invoice was sent" style="color:#4338CA">(balance since changed)</span>' : '') +
+      '</td><td>' + escapeHtml(a.sentAt) + '</td><td>' + finMoney(a.due) + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="subtitle">Nobody has been charged for this term yet.</td></tr>';
+
+  var send = !E ? '' :
+    '<h3>Send invoices</h3>' +
+    (r.logMissing ? '' : '') +
+    (!r.settings.paymentInstructions ? '<p class="error">No payment instructions are set, so invoices will not tell families how to pay. Set them under <em>Invoice wording</em> below first.</p>' : '') +
+    '<div class="finForm"><label>To<select id="finInvClass">' + classOpts + '</select></label>' +
+    '<label>Pay by (optional)<input id="finInvPayBy" type="date"></label>' +
+    '<label class="check"><input type="checkbox" id="finInvSkipNil" checked> Skip families with nothing to pay</label>' +
+    '<button type="button" data-fin="inv-send-preview">Preview</button></div><div id="finInvSendOut"></div>' +
+    (c.failed ? '<p><button type="button" data-fin="inv-retry">Try the ' + c.failed + ' failed one' + (c.failed === 1 ? '' : 's') + ' again</button></p>' : '');
+
+  var printing = '<h3>Print</h3><div class="finForm">' +
+    '<button type="button" data-fin="inv-print" data-which="noEmail">Print for families with no email' + (c.noEmail ? ' (' + c.noEmail + ')' : '') + '</button>' +
+    '<label>Class<select id="finInvPrintClass">' + r.classes.map(function (x) { return '<option>' + escapeHtml(x) + '</option>'; }).join('') + '</select></label>' +
+    '<button type="button" data-fin="inv-print" data-which="class">Print this class</button></div>';
+
+  var wording = !E ? '' :
+    '<details><summary><strong>Invoice wording</strong></summary>' +
+    '<label style="display:block;margin-top:8px">How to pay (also printed on receipts when something is still owed)<textarea id="finSetInstr" rows="3" style="width:100%" maxlength="800">' + escapeHtml(r.settings.paymentInstructions) + '</textarea></label>' +
+    '<label style="display:block">Note at the foot of every invoice (optional)<textarea id="finSetNote" rows="2" style="width:100%" maxlength="500">' + escapeHtml(r.settings.invoiceNote) + '</textarea></label>' +
+    '<button type="button" data-fin="save-wording">Save wording</button></details>';
+
+  finSet('finBody',
+    '<div style="margin-bottom:8px">' + finTermOptions('finInvTermSel', r.session + '|' + r.term) + '</div>' +
+    '<div class="statGrid">' + card('Sent', c.sent, 'good') + card('Not sent yet', c.notYet) + card('Failed', c.failed, c.failed ? 'bad' : '') +
+    card('No parent email', c.noEmail, c.noEmail ? 'bad' : '') + card('Withdrawn', c.withdrawn) + card('Nothing to pay', c.nothingDue) + card('Not charged', c.notCharged) + '</div>' +
+    send + attention + printing +
+    '<h3>All invoices for ' + escapeHtml(r.session + ', ' + r.term) + '</h3><button type="button" data-fin="dl-invoices">Download CSV</button>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Invoice</th><th>Status</th><th>Sent</th><th>Due now</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    wording);
+}
+
+function finInvSendParams(onlyFailed) {
+  return {
+    session: FIN.invList.session, term: FIN.invList.term,
+    className: onlyFailed ? '' : ($('finInvClass') ? $('finInvClass').value : ''),
+    payBy: $('finInvPayBy') ? $('finInvPayBy').value : '',
+    skipNilDue: $('finInvSkipNil') ? $('finInvSkipNil').checked : true, onlyFailed: !!onlyFailed
+  };
+}
+function finInvSendPreview(onlyFailed) {
+  var p = finInvSendParams(onlyFailed);
+  finSet('finInvSendOut', '<p class="subtitle">Working out who would be sent an invoice...</p>');
+  call('finSendInvoices', Object.assign({ preview: true }, p)).then(function (x) {
+    if (!x || !x.success) { finSet('finInvSendOut', ''); finMsg((x && x.error) || 'Could not preview.'); return; }
+    finMsg('');
+    var names = function (l) { return l.map(function (w) { return escapeHtml(w.name) + ' (' + escapeHtml(w.className) + ')'; }).join(', '); };
+    finSet('finInvSendOut',
+      '<p><strong>' + x.toSend + '</strong> invoice' + (x.toSend === 1 ? '' : 's') + ' to send' + (p.className ? ' to ' + escapeHtml(p.className) : '') + ', totalling <strong>' + finMoney(x.totalDue) + '</strong>' +
+      (p.payBy ? ', pay by ' + escapeHtml(p.payBy) : '') + '.</p><ul>' +
+      (x.alreadySent ? '<li>' + x.alreadySent + ' already sent for this term — not sent again. To send one again, do it from that pupil\'s page.</li>' : '') +
+      (x.nilDue ? '<li>' + x.nilDue + ' with nothing to pay — skipped.</li>' : '') +
+      (x.noEmail.length ? '<li style="color:#BE123C">' + x.noEmail.length + ' with no parent email: ' + names(x.noEmail) + '. Print theirs.</li>' : '') +
+      (x.notCharged.length ? '<li style="color:#BE123C">' + x.notCharged.length + ' not charged for this term, so no invoice: ' + names(x.notCharged.slice(0, 20)) + (x.notCharged.length > 20 ? '...' : '') + '</li>' : '') +
+      (x.noInstructions ? '<li style="color:#BE123C">No payment instructions are set.</li>' : '') + '</ul>' +
+      (x.toSend ? '<button type="button" data-fin="inv-send-run" data-failed="' + (onlyFailed ? '1' : '') + '">Send ' + x.toSend + ' invoice' + (x.toSend === 1 ? '' : 's') + '</button>' : ''));
+    FIN.invSendPlan = { params: p, toSend: x.toSend };
+  }).catch(function () { finSet('finInvSendOut', ''); finMsg('Could not reach the server.'); });
+}
+function finInvSendRun() {
+  var plan = FIN.invSendPlan; if (!plan) return;
+  finAsk('Email <strong>' + plan.toSend + '</strong> invoice' + (plan.toSend === 1 ? '' : 's') + ' now? Keep this page open until it finishes — a large school takes a few minutes.', 'Send', function () {
+    finSet('finConfirm', '');
+    var runId = 'R' + Date.now(), sent = 0, failed = 0, failures = [];
+    FIN.sending = true;
+    var progress = function (t) { finSet('finInvSendOut', '<p><strong>' + t + '</strong></p>'); };
+    progress('Sending... 0 of ' + plan.toSend);
+    var step = function () {
+      call('finSendInvoices', Object.assign({}, plan.params, { preview: false, runId: runId })).then(function (r) {
+        if (!r || !r.success) { FIN.sending = false; finMsg((r && r.error) || 'Sending stopped.'); finLoadInvoices(); return; }
+        sent += r.sent; failed += r.failed; failures = failures.concat(r.failures || []);
+        if (!r.done) { progress('Sending... ' + (sent + failed) + ' of ' + plan.toSend); step(); return; }
+        FIN.sending = false; FIN.invSendPlan = null;
+        finMsg(sent + ' invoice' + (sent === 1 ? '' : 's') + ' sent' + (failed ? ', ' + failed + ' failed — see Needs attention' : '') + '.', !failed);
+        finLoadInvoices();
+      }).catch(function () {
+        FIN.sending = false;
+        finMsg('The connection dropped after ' + sent + ' were sent. Press Preview and Send again — nobody already sent is sent twice.');
+        finLoadInvoices();
+      });
+    };
+    step();
+  });
+}
+function finInvPrint(which) {
+  var r = FIN.invList, cls = which === 'class' ? $('finInvPrintClass').value : '';
+  var w = finPrintWindow();
+  call('finPrintInvoices', { session: r.session, term: r.term, which: which === 'class' ? 'all' : which, className: cls, payBy: $('finInvPayBy') ? $('finInvPayBy').value : '' }).then(function (x) {
+    if (!x || !x.success) { if (w) w.close(); finMsg((x && x.error) || 'Nothing to print.'); return; }
+    finPrintInto(w, x.printHtml, 'invoices_' + (cls || which).replace(/\s+/g, '_'));
+  }).catch(function () { if (w) w.close(); finMsg('Could not reach the server.'); });
+}
+function finSaveWording() {
+  call('finSaveFeeSettings', { paymentInstructions: $('finSetInstr').value, invoiceNote: $('finSetNote').value }).then(function (r) {
+    if (r && r.success) { finMsg('Wording saved. It appears on every invoice sent from now on.', true); finLoadInvoices(); }
+    else finMsg((r && r.error) || 'Not saved.');
+  }).catch(finFail);
+}
+
+/* ---------- scholarships ---------- */
+
+function finLoadAwards(session) {
+  finSet('finBody', '<p class="subtitle">Loading...</p>');
+  call('finListScholarships', { session: session || FIN.awardSession || FIN.session }).then(function (r) {
+    if (!r || !r.success) { finSet('finBody', ''); finMsg((r && r.error) || 'Could not load scholarships.'); return; }
+    FIN.awards = r; FIN.awardSession = r.session; finRenderAwards();
+  }).catch(function () { finSet('finBody', ''); finMsg('Could not reach the server.'); });
+}
+function finRenderAwards() {
+  var r = FIN.awards, E = !!r.canEdit;
+  var sessions = {}; (FIN.sessions || []).forEach(function (s) { sessions[s.session] = 1; }); sessions[r.session] = 1;
+  var nx = finNextTerm(r.session, 'Term 3').session; sessions[nx] = 1;
+  var active = r.awards.filter(function (a) { return a.status === 'Active'; });
+  var rows = r.awards.map(function (a) {
+    return '<tr' + (a.status !== 'Active' ? ' style="color:#888"' : '') + '><td data-fin-student="' + escapeHtml(a.studentId) + '" style="cursor:pointer;text-decoration:underline">' + escapeHtml(a.name || a.studentId) + '</td><td>' + escapeHtml(a.className) +
+      '</td><td>' + escapeHtml(finScopeLabel(a.scope)) + '</td><td>' + escapeHtml(finAwardAmount(a)) + '</td><td>' + escapeHtml(a.reason) + (a.note ? '<div class="subtitle" style="font-size:12px">' + escapeHtml(a.note) + '</div>' : '') +
+      '</td><td>' + escapeHtml(a.status) + '</td><td>' + (E && a.status === 'Active' ? '<button type="button" class="linkBtn" data-fin="award-end" data-id="' + escapeHtml(a.id) + '">End</button>' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="7" class="subtitle">No awards for this session.</td></tr>';
+  finSet('finBody',
+    '<div class="finForm"><label>Session<select id="finAwardSession">' + Object.keys(sessions).sort().map(function (s) { return '<option' + (s === r.session ? ' selected' : '') + '>' + escapeHtml(s) + '</option>'; }).join('') + '</select></label></div>' +
+    '<p><strong>' + active.length + '</strong> active award' + (active.length === 1 ? '' : 's') + ' for ' + escapeHtml(r.session) + '. ' +
+    'An award comes off the bill each time a term is charged. Awards belong to one session — at a new school year, grant afresh the ones that continue.</p>' +
+    (E ? '<p class="subtitle">To grant an award, open the pupil (from Students, or click a name here) and use <em>Grant an award</em> on their page.</p>' : '') +
+    '<button type="button" data-fin="dl-awards">Download CSV</button>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Covers</th><th>Amount</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>');
+}
+function finAwardEnd(id, back) {
+  finAskReason('End award ' + escapeHtml(id) + '? Terms already charged keep their deduction; from the next charge the pupil pays in full.', 'End award', function (reason) {
+    call('finEndScholarship', { awardId: id, reason: reason }).then(function (r) {
+      finSet('finConfirm', '');
+      if (!r || !r.success) { finMsg((r && r.error) || 'Not ended.'); return; }
+      finMsg('Award ended.', true);
+      if (back) finOpenLedger(back, true); else finLoadAwards();
+    }).catch(finFail);
+  });
+}
+
+/* ---------- on a pupil's page: charge, invoice, undo, awards ---------- */
+
+function finLedgerTermTools(t, lines) {
+  /* "Undo" is offered for a term the charge run charged, while any of those
+     charges is still standing. */
+  var reversed = {};
+  lines.forEach(function (l) { var m = /^Reversal of (\S+)/.exec(l.source); if (m) reversed[m[1]] = 1; });
+  var standing = lines.some(function (l) { return ['Schedule', 'Service', 'Catch-up'].indexOf(l.source) !== -1 && l.amount > 0 && !reversed[l.id]; });
+  return standing ? '<p><button type="button" class="linkBtn" data-fin="undo-term" data-session="' + escapeHtml(t.session) + '" data-term="' + escapeHtml(t.term) + '">Undo this term’s charge</button></p>' : '';
+}
+function finLedgerChargePreview() {
+  var s = FIN.ledger.student;
+  finSet('finLedgerOut', '<p class="subtitle">Working out the charge...</p>');
+  call('finChargeStudent', { studentId: s.id, session: FIN.session, term: FIN.term, preview: true }).then(function (r) {
+    if (!r || !r.success) { finSet('finLedgerOut', '<p class="error">' + escapeHtml((r && r.error) || 'Could not preview.') + '</p>'); return; }
+    var rows = r.lines.map(function (l) {
+      return '<tr><td>' + escapeHtml(l.description) + (l.source === 'Catch-up' ? ' <span class="subtitle" style="font-size:12px">— new to the session</span>' : '') + '</td><td style="text-align:right">' + finMoney(l.amount) + '</td></tr>';
+    }).join('') + (r.awards || []).map(function (a) {
+      return '<tr><td style="color:#047857">Less: ' + escapeHtml(a.reason || 'Scholarship') + ' (' + escapeHtml(a.awardId) + ')</td><td style="text-align:right;color:#047857">-' + finMoney(a.amount) + '</td></tr>';
+    }).join('');
+    finSet('finLedgerOut', '<h3>Charge for ' + escapeHtml(r.session + ' ' + r.term) + '</h3><table class="finTable"><tbody>' + rows +
+      '<tr><td><strong>Net</strong></td><td style="text-align:right"><strong>' + finMoney(r.net) + '</strong></td></tr></tbody></table>' +
+      (r.catchUp && r.catchUp.length ? '<p class="subtitle">This pupil joined this session (' + escapeHtml(r.joined) + ') and has not been charged before, so the annual fees are added.</p>' : '') +
+      (r.notChargedEarlier ? '<p class="subtitle">No charges for an earlier term this session, but on the books from before, so only this term is charged. If they actually joined this term, set Joined on their fee profile first.</p>' : '') +
+      (r.examFlags && r.examFlags.length ? '<p style="color:#BE123C">Not added: ' + r.examFlags.map(function (f) { return escapeHtml(f.name) + ' ' + finMoney(f.amount); }).join(', ') +
+        '. Add it with Add charge if they will sit the exam.</p>' : '') +
+      '<button type="button" data-fin="led-charge-run">Charge ' + finMoney(r.net) + '</button> <button type="button" class="linkBtn" data-fin="led-close">Cancel</button>');
+  }).catch(function () { finSet('finLedgerOut', '<p class="error">Could not reach the server.</p>'); });
+}
+function finLedgerChargeRun() {
+  var s = FIN.ledger.student;
+  call('finChargeStudent', { studentId: s.id, session: FIN.session, term: FIN.term, preview: false }).then(function (r) {
+    finDone(r, r && r.success ? 'Charged ' + finMoney(r.net) + ' for ' + r.term + '. Next: send the invoice.' : '', s.id);
+  }).catch(finFail);
+}
+function finLedgerInvoice() {
+  var s = FIN.ledger.student;
+  finSet('finLedgerOut', '<p class="subtitle">Preparing the invoice...</p>');
+  call('finPreviewInvoice', { studentId: s.id, session: FIN.session, term: FIN.term }).then(function (r) {
+    if (!r || !r.success) { finSet('finLedgerOut', '<p class="error">' + escapeHtml((r && r.error) || 'Could not prepare the invoice.') + '</p>'); return; }
+    FIN.ledgerInvoice = r;
+    var inv = r.invoice, last = r.lastStatus;
+    finSet('finLedgerOut', '<h3>Invoice for ' + escapeHtml(inv.session + ' ' + inv.term) + '</h3>' +
+      (last ? '<p class="subtitle">Last: ' + escapeHtml(last.no) + ' — ' + escapeHtml(last.status) + ' ' + escapeHtml(last.at) + '</p>' : '<p class="subtitle">Not sent yet.</p>') +
+      (!inv.hasTermCharges ? '<p class="error">Not charged for this term yet, so there is nothing to invoice. Charge the term first.</p>' :
+        '<div style="border:1px solid #d1d5db;border-radius:8px;padding:12px;max-width:640px;background:#fff">' + r.html + '</div>' +
+        '<div class="finForm" style="margin-top:8px">' +
+        (FIN.canEdit ? '<label>Pay by (optional)<input id="finLedPayBy" type="date"></label><button type="button" data-fin="led-inv-send"' + (inv.emails.length ? '' : ' disabled title="No parent email on file"') + '>Email to parent' + (last && /Sent|Replaced|Withdrawn/.test(last.status) ? ' again' : '') + '</button> ' : '') +
+        '<button type="button" data-fin="led-inv-print">Print</button> <button type="button" class="linkBtn" data-fin="led-close">Close</button></div>'));
+  }).catch(function () { finSet('finLedgerOut', '<p class="error">Could not reach the server.</p>'); });
+}
+function finLedgerInvoiceSend() {
+  var s = FIN.ledger.student, payBy = $('finLedPayBy') ? $('finLedPayBy').value : '';
+  var again = FIN.ledgerInvoice && FIN.ledgerInvoice.replaces;
+  finAsk('Email the invoice for ' + escapeHtml(FIN.term) + ' to ' + escapeHtml(FIN.ledger.parentEmail) + '?' +
+    (again ? ' It will say it replaces invoice ' + escapeHtml(FIN.ledgerInvoice.replaces) + '.' : ''), 'Send', function () {
+    call('finSendInvoice', { studentId: s.id, session: FIN.session, term: FIN.term, payBy: payBy }).then(function (r) {
+      finDone(r, r && r.success ? 'Invoice ' + r.invoiceNo + ' sent.' : '', s.id);
+    }).catch(finFail);
+  });
+}
+function finLedgerUndo(session, term) {
+  var s = FIN.ledger.student;
+  call('finResetTerm', { session: session, term: term, studentId: s.id, preview: true }).then(function (x) {
+    if (!x || !x.success) { finMsg((x && x.error) || 'Could not preview.'); return; }
+    x.studentId = s.id;
+    finAsk('Undo the ' + escapeHtml(session + ' ' + term) + ' charge for <strong>' + escapeHtml(s.name) + '</strong>? This will:' + finResetSummaryHtml(x) +
+      '<input id="finReason" type="text" maxlength="200" placeholder="Reason (required)" style="width:100%;margin-top:6px">', 'Undo the charge', function () {
+      var reason = $('finReason').value.trim();
+      if (reason.length < 3) { $('finYes').disabled = false; finMsg('Give a reason.'); return; }
+      call('finResetTerm', { session: session, term: term, studentId: s.id, preview: false, reason: reason }).then(function (r) {
+        finDone(r, r && r.success ? 'The ' + term + ' charge was undone. Charge the term again once it is right.' : '', s.id);
+      }).catch(finFail);
+    });
+  }).catch(finFail);
+}
+function finLedgerAwardsHtml(r) {
+  var E = FIN.canEdit;
+  var rows = (r.awards || []).map(function (a) {
+    return '<tr' + (a.status !== 'Active' ? ' style="color:#888"' : '') + '><td>' + escapeHtml(a.session) + '</td><td>' + escapeHtml(finScopeLabel(a.scope)) + '</td><td>' + escapeHtml(finAwardAmount(a)) +
+      '</td><td>' + escapeHtml(a.reason) + (a.note ? ' — ' + escapeHtml(a.note) : '') + '</td><td>' + escapeHtml(a.status) + '</td><td>' +
+      (E && a.status === 'Active' ? '<button type="button" class="linkBtn" data-fin="award-end" data-id="' + escapeHtml(a.id) + '" data-back="1">End</button>' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="subtitle">None.</td></tr>';
+  var reasons = (r.discountReasons || []).map(function (m) { return '<option>' + escapeHtml(m) + '</option>'; }).join('');
+  return '<h3>Scholarships and standing discounts</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Session</th><th>Covers</th><th>Amount</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    (!E ? '' : '<h3>Grant an award</h3><p class="subtitle">Comes off the bill every time a term of that session is charged — not off a term already charged.</p><div class="finForm">' +
+      '<label>Session<input id="finAwSession" value="' + escapeHtml(FIN.session) + '" style="width:110px"></label>' +
+      '<label>Covers<select id="finAwScope"><option value="All fees">All fees</option><option value="TUI">Tuition only</option><option value="TUI,EXL">Tuition and extra lessons</option><option value="custom">Particular items...</option></select></label>' +
+      '<label id="finAwCodesWrap" class="hidden">Item codes<input id="finAwCodes" placeholder="e.g. TUI, WEL" style="width:120px"></label>' +
+      '<label>Type<select id="finAwType"><option>Percentage</option><option>Fixed amount</option></select></label>' +
+      '<label id="finAwPctWrap">Percent<input id="finAwPct" type="number" min="1" max="100" step="any" style="width:80px"></label>' +
+      '<label id="finAwAmtWrap" class="hidden">Amount a term (₦)<input id="finAwAmt" type="number" min="1" step="any" style="width:110px"></label>' +
+      '<label>Reason<select id="finAwReason">' + reasons + '</select></label>' +
+      '<label>Note<input id="finAwNote" type="text" maxlength="200"></label>' +
+      '<button type="button" data-fin="award-grant">Review award</button></div>');
+}
+function finAwardGrant() {
+  var s = FIN.ledger.student;
+  var scope = $('finAwScope').value === 'custom' ? $('finAwCodes').value.trim().toUpperCase().replace(/\s+/g, '') : $('finAwScope').value;
+  var type = $('finAwType').value, pct = Number($('finAwPct').value), amt = Number($('finAwAmt').value);
+  var reason = $('finAwReason').value, note = $('finAwNote').value.trim(), session = $('finAwSession').value.trim();
+  if (!scope) { finMsg('Enter the item codes the award covers.'); return; }
+  if (type === 'Percentage' && !(pct > 0 && pct <= 100)) { finMsg('Enter a percentage between 1 and 100.'); return; }
+  if (type === 'Fixed amount' && !(amt > 0)) { finMsg('Enter the amount taken off each term.'); return; }
+  if (reason === 'Other' && note.length < 3) { finMsg('Describe the reason in the note.'); return; }
+  finMsg('');
+  finAsk('Grant <strong>' + escapeHtml(s.name) + '</strong> ' + (type === 'Percentage' ? pct + '% off ' : finMoney(amt) + ' a term off ') + escapeHtml(finScopeLabel(scope).toLowerCase()) +
+    ' for ' + escapeHtml(session) + ' (' + escapeHtml(reason) + ')? Nothing changes until a term is charged.', 'Grant award', function () {
+    call('finAwardScholarship', { studentId: s.id, session: session, scope: scope, type: type, percent: pct, amount: amt, reason: reason, note: note }).then(function (r) {
+      finDone(r, r && r.success ? 'Award ' + r.awardId + ' granted.' : '', s.id);
+    }).catch(finFail);
+  });
 }
 
 /* ---------- events ---------- */
@@ -444,11 +995,14 @@ function finOnClick(e) {
   var a = b.getAttribute('data-fin'), id = b.getAttribute('data-id');
   var sid = FIN.ledger && FIN.ledger.student.id;
   switch (a) {
-    case 'back': FIN.ledger = null; finMsg(''); finSet('finConfirm', ''); finRenderStudents(); break;
+    case 'back': FIN.ledger = null; finMsg(''); finSet('finConfirm', '');
+      if (FIN.sub === 'students') { if (FIN.students.length) finRenderStudents(); else finLoadStudents(); } else finGoSub(FIN.sub); break;
     case 'pay-review': finPayReview(); break;
     case 'disc-review': finDiscReview(); break;
     case 'charge-review': finChargeReview(); break;
     case 'profile-save': finProfileSave(); break;
+    case 'roll-preview': finRollPreview(); break;
+    case 'roll-apply': finRollApply(); break;
     case 'rev-pay': finAskReason('Reverse payment ' + escapeHtml(id) + '? The balance goes back up and the reversal stays on the record.', 'Reverse payment', function (reason) {
       call('finReversePayment', { paymentId: id, reason: reason }).then(function (r) { finDone(r, 'Payment reversed.', sid); }).catch(finFail); }); break;
     case 'cancel-disc': finAskReason('Cancel discount ' + escapeHtml(id) + '?', 'Cancel discount', function (reason) {
@@ -478,13 +1032,30 @@ function finOnClick(e) {
       if (!(amt > 0)) { finMsg('Enter an amount.'); break; }
       call('finSaveScheduleAmount', { session: FIN.schedule.session, term: FIN.schedule.term, variant: v, itemCode: code, amount: amt })
         .then(function (r) { if (r && r.success) { finMsg('Item added.', true); finLoadSchedule(); } else finMsg((r && r.error) || 'Not added.'); }).catch(finFail); break;
-    case 'inv-preview': finInvPreview(); break;
-    case 'inv-generate': var p = FIN.invoicePreview;
-      finAsk('Generate invoices for <strong>' + p.summary.students + '</strong> students totalling <strong>' + finMoney(p.summary.total) + '</strong> for ' + escapeHtml(p.session + ' ' + p.term) + '? Students already invoiced are skipped.', 'Generate', function () {
-        call('finGenerateInvoices', { session: p.session, term: p.term, preview: false }).then(function (r) {
-          finSet('finConfirm', '');
-          if (r && r.success) { finMsg('Invoices generated for ' + r.summary.students + ' students.', true); finSet('finInvOut', ''); } else finMsg((r && r.error) || 'Not generated.');
-        }).catch(finFail); }); break;
+    case 'chg-preview': finChargePreview(); break;
+    case 'chg-run': finChargeRun(); break;
+    case 'reset-preview': finResetPreview(); break;
+    case 'reset-run': finResetRun(); break;
+    case 'np-create': finNewPupilCreate(id); break;
+    case 'inv-send-preview': finInvSendPreview(false); break;
+    case 'inv-retry': finInvSendPreview(true); break;
+    case 'inv-send-run': finInvSendRun(); break;
+    case 'inv-print': finInvPrint(b.getAttribute('data-which')); break;
+    case 'save-wording': finSaveWording(); break;
+    case 'dl-invoices': finDownloadCsv('invoices_' + FIN.invList.session.replace('/', '-') + '_' + FIN.invList.term.replace(' ', ''),
+      ['Student ID', 'Name', 'Class', 'Invoice', 'Status', 'Sent', 'Due now', 'Due when sent'],
+      FIN.invList.rows.map(function (a) { return [a.id, a.name, a.className, a.invoiceNo, a.status, a.sentAt, a.due, a.dueWhenSent === null ? '' : a.dueWhenSent]; })); break;
+    case 'dl-awards': finDownloadCsv('scholarships_' + FIN.awards.session.replace('/', '-'), ['Award', 'Student ID', 'Name', 'Class', 'Covers', 'Type', 'Percent', 'Amount', 'Reason', 'Note', 'Awarded by', 'Date', 'Status'],
+      FIN.awards.awards.map(function (a) { return [a.id, a.studentId, a.name, a.className, a.scope, a.type, a.type === 'Percentage' ? a.percent : '', a.type === 'Percentage' ? '' : a.amount, a.reason, a.note, a.awardedBy, a.date, a.status]; })); break;
+    case 'award-end': finAwardEnd(id, b.getAttribute('data-back') ? sid : ''); break;
+    case 'award-grant': finAwardGrant(); break;
+    case 'led-charge': finLedgerChargePreview(); break;
+    case 'led-charge-run': finLedgerChargeRun(); break;
+    case 'led-invoice': finLedgerInvoice(); break;
+    case 'led-inv-send': finLedgerInvoiceSend(); break;
+    case 'led-inv-print': var pw = finPrintWindow(); finPrintInto(pw, FIN.ledgerInvoice.printHtml, 'invoice_' + sid.replace(/\//g, '-')); break;
+    case 'led-close': finSet('finLedgerOut', ''); break;
+    case 'undo-term': finLedgerUndo(b.getAttribute('data-session'), b.getAttribute('data-term')); break;
     case 'copy-sched': var f = $('finCopyFrom').value.split('|');
       call('finCopySchedule', { fromSession: f[0], fromTerm: f[1], toSession: $('finCopyToSession').value.trim(), toTerm: $('finCopyToTerm').value })
         .then(function (r) { if (r && r.success) { finMsg('Copied ' + r.lines + ' fee lines. Now adjust any amounts that changed.', true); FIN.session = $('finCopyToSession').value.trim(); FIN.term = $('finCopyToTerm').value; FIN.sessions = []; finLoadSchedule(); } else finMsg((r && r.error) || 'Not copied.'); }).catch(finFail); break;
@@ -497,6 +1068,10 @@ function finOnChange(e) {
   var t = e.target;
   if (t.id === 'finTermSelect') { var v = t.value.split('|'); FIN.session = v[0]; FIN.term = v[1]; finLoadOverview(); }
   else if (t.id === 'finSchedTerm') { var w = t.value.split('|'); FIN.session = w[0]; FIN.term = w[1]; finLoadSchedule(); }
+  else if (t.id === 'finInvTermSel') { var q = t.value.split('|'); FIN.session = q[0]; FIN.term = q[1]; finLoadInvoices(); }
+  else if (t.id === 'finAwardSession') { finLoadAwards(t.value); }
+  else if (t.id === 'finAwScope') { $('finAwCodesWrap').classList.toggle('hidden', t.value !== 'custom'); }
+  else if (t.id === 'finAwType') { $('finAwPctWrap').classList.toggle('hidden', t.value !== 'Percentage'); $('finAwAmtWrap').classList.toggle('hidden', t.value === 'Percentage'); }
   else if (t.id === 'finClassFilter') { FIN.filter.className = t.value; finRenderStudentRows(); }
   else if (t.id === 'finStatusFilter') { FIN.filter.status = t.value; finRenderStudentRows(); }
   else if (t.id === 'finOwingOnly') { FIN.filter.owingOnly = t.checked; finRenderStudentRows(); }
@@ -504,4 +1079,9 @@ function finOnChange(e) {
 function finOnInput(e) {
   if (e.target.id === 'finSearch') { FIN.filter.query = e.target.value; finRenderStudentRows(); }
 }
+/* Leaving the page mid-send would stop it part-way. It is safe to resume, but
+   better not to stop by accident. */
+window.addEventListener('beforeunload', function (e) {
+  if (FIN.sending) { e.preventDefault(); e.returnValue = ''; }
+});
 window.initFeesTab = initFeesTab;
