@@ -727,11 +727,20 @@ function finRenderInvoices() {
     r.attention.map(function (a) {
       return '<tr data-fin-student="' + escapeHtml(a.id) + '" style="cursor:pointer"><td>' + escapeHtml(a.name) + '</td><td>' + escapeHtml(a.className) + '</td><td>' + escapeHtml(a.status) + '</td><td>' + finMoney(a.due) + '</td></tr>';
     }).join('') + '</tbody></table></div><p class="subtitle">Open a pupil to fix their parent email, then send their invoice from their page.</p>' : '';
-  var rows = r.rows.map(function (a) {
+  var show = FIN.invShow || 'all';
+  var shown = r.rows.filter(function (a) {
+    if (show === 'withResults') return a.withResults;
+    if (show === 'byBursar') return a.kind === 'sent' && !a.withResults;
+    if (show === 'notYet') return a.kind === 'none' && a.due > 0;
+    return true;
+  });
+  var rows = shown.map(function (a) {
     return '<tr data-fin-student="' + escapeHtml(a.id) + '" style="cursor:pointer"><td>' + escapeHtml(a.name) + '</td><td>' + escapeHtml(a.className) + '</td><td>' + escapeHtml(a.invoiceNo) + '</td><td>' +
       escapeHtml(a.status) + (a.changed ? ' <span title="The balance has changed since this invoice was sent" style="color:#4338CA">(balance since changed)</span>' : '') +
-      '</td><td>' + escapeHtml(a.sentAt) + '</td><td>' + finMoney(a.due) + '</td></tr>';
-  }).join('') || '<tr><td colspan="6" class="subtitle">Nobody has been charged for this term yet.</td></tr>';
+      '</td><td>' + escapeHtml(a.sentAt) + '</td><td>' + finMoney(a.due) + '</td><td>' + (a.opens ? a.opens + '×' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="7" class="subtitle">' + (r.rows.length ? 'Nobody in this list.' : 'Nobody has been charged for this term yet.') + '</td></tr>';
+  var showSel = '<label>Show <select id="finInvShow">' + [['all', 'All invoices'], ['withResults', 'Sent with results'], ['byBursar', 'Sent from the Fees tab'], ['notYet', 'Not sent yet']]
+    .map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === show ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
 
   var send = !E ? '' :
     '<h3>Send invoices</h3>' +
@@ -756,11 +765,12 @@ function finRenderInvoices() {
 
   finSet('finBody',
     '<div style="margin-bottom:8px">' + finTermOptions('finInvTermSel', r.session + '|' + r.term) + '</div>' +
-    '<div class="statGrid">' + card('Sent', c.sent, 'good') + card('Not sent yet', c.notYet) + card('Failed', c.failed, c.failed ? 'bad' : '') +
+    '<div class="statGrid">' + card('Sent', c.sent, 'good') + card('Sent with results', c.withResults || 0) + card('Not sent yet', c.notYet) + card('Failed', c.failed, c.failed ? 'bad' : '') +
     card('No parent email', c.noEmail, c.noEmail ? 'bad' : '') + card('Withdrawn', c.withdrawn) + card('Nothing to pay', c.nothingDue) + card('Not charged', c.notCharged) + '</div>' +
     send + attention + printing +
-    '<h3>All invoices for ' + escapeHtml(r.session + ', ' + r.term) + '</h3><button type="button" data-fin="dl-invoices">Download CSV</button>' +
-    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Invoice</th><th>Status</th><th>Sent</th><th>Due now</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<h3>Invoices for ' + escapeHtml(r.session + ', ' + r.term) + '</h3><div class="finForm">' + showSel + '<button type="button" data-fin="dl-invoices">Download CSV</button></div>' +
+    (show === 'withResults' ? '<p class="subtitle">Sent with each pupil\'s report card when results were published: the invoice attached, plus a link that shows it as it stands today. "Opened" counts visits to that link.</p>' : '') +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Invoice</th><th>Status</th><th>Sent</th><th>Due now</th><th>Opened</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
     wording);
 }
 
@@ -915,10 +925,46 @@ function finLedgerInvoice() {
       (last ? '<p class="subtitle">Last: ' + escapeHtml(last.no) + ' — ' + escapeHtml(last.status) + ' ' + escapeHtml(last.at) + '</p>' : '<p class="subtitle">Not sent yet.</p>') +
       (!inv.hasTermCharges ? '<p class="error">Not charged for this term yet, so there is nothing to invoice. Charge the term first.</p>' :
         '<div style="border:1px solid #d1d5db;border-radius:8px;padding:12px;max-width:640px;background:#fff">' + r.html + '</div>' +
+        finLinkBlock(r.link) +
         '<div class="finForm" style="margin-top:8px">' +
         (FIN.canEdit ? '<label>Pay by (optional)<input id="finLedPayBy" type="date"></label><button type="button" data-fin="led-inv-send"' + (inv.emails.length ? '' : ' disabled title="No parent email on file"') + '>Email to parent' + (last && /Sent|Replaced|Withdrawn/.test(last.status) ? ' again' : '') + '</button> ' : '') +
         '<button type="button" data-fin="led-inv-print">Print</button> <button type="button" class="linkBtn" data-fin="led-close">Close</button></div>'));
   }).catch(function () { finSet('finLedgerOut', '<p class="error">Could not reach the server.</p>'); });
+}
+/* The parent's live link for this invoice: shown, copied, made or cancelled. */
+function finLinkBlock(link) {
+  if (!FIN.canEdit) return link ? '<p class="subtitle">Online link: opened ' + link.opens + ' time' + (link.opens === 1 ? '' : 's') + '.</p>' : '';
+  if (!link) return '<p class="subtitle">No online link yet. <button type="button" class="linkBtn" data-fin="led-link-make">Make a link to share</button></p>';
+  return '<div class="finForm" style="margin-top:8px"><label style="flex:1 1 320px">Online link (shows the invoice as it stands today)<input id="finLedLink" type="text" readonly value="' + escapeHtml(link.url) + '"></label>' +
+    '<button type="button" data-fin="led-link-copy">Copy link</button> <button type="button" class="linkBtn" data-fin="led-link-cancel">Cancel this link</button></div>' +
+    '<p class="subtitle">Opened ' + link.opens + ' time' + (link.opens === 1 ? '' : 's') + (link.lastOpened ? ', last ' + escapeHtml(link.lastOpened) : '') +
+    '. Works until ' + escapeHtml(link.expires) + '. Anyone with the link can see this invoice, so share it only with the family.</p>';
+}
+function finLedgerLinkMake() {
+  var s = FIN.ledger.student;
+  call('finInvoiceLink', { studentId: s.id, session: FIN.session, term: FIN.term }).then(function (r) {
+    if (!r || !r.success) { finMsg((r && r.error) || 'Could not make the link.'); return; }
+    finLedgerInvoice();
+  }).catch(finFail);
+}
+function finLedgerLinkCopy() {
+  var el = $('finLedLink');
+  if (!el) return;
+  el.select();
+  var done = function () { finMsg('Link copied.', true); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(el.value).then(done, function () { document.execCommand('copy'); done(); });
+  else { document.execCommand('copy'); done(); }
+}
+function finLedgerLinkCancel() {
+  var s = FIN.ledger.student;
+  finAsk('Stop this link working? The family will see "no longer in use" if they open it. You can make a new one afterwards.', 'Stop the link', function () {
+    call('finCancelInvoiceLink', { studentId: s.id, session: FIN.session, term: FIN.term }).then(function (r) {
+      finSet('finConfirm', '');
+      if (!r || !r.success) { finMsg((r && r.error) || 'Nothing was changed.'); return; }
+      finMsg('Link cancelled.', true);
+      finLedgerInvoice();
+    }).catch(finFail);
+  });
 }
 function finLedgerInvoiceSend() {
   var s = FIN.ledger.student, payBy = $('finLedPayBy') ? $('finLedPayBy').value : '';
@@ -1043,8 +1089,8 @@ function finOnClick(e) {
     case 'inv-print': finInvPrint(b.getAttribute('data-which')); break;
     case 'save-wording': finSaveWording(); break;
     case 'dl-invoices': finDownloadCsv('invoices_' + FIN.invList.session.replace('/', '-') + '_' + FIN.invList.term.replace(' ', ''),
-      ['Student ID', 'Name', 'Class', 'Invoice', 'Status', 'Sent', 'Due now', 'Due when sent'],
-      FIN.invList.rows.map(function (a) { return [a.id, a.name, a.className, a.invoiceNo, a.status, a.sentAt, a.due, a.dueWhenSent === null ? '' : a.dueWhenSent]; })); break;
+      ['Student ID', 'Name', 'Class', 'Invoice', 'Status', 'Sent', 'Due now', 'Due when sent', 'Link opened'],
+      FIN.invList.rows.map(function (a) { return [a.id, a.name, a.className, a.invoiceNo, a.status, a.sentAt, a.due, a.dueWhenSent === null ? '' : a.dueWhenSent, a.opens || 0]; })); break;
     case 'dl-awards': finDownloadCsv('scholarships_' + FIN.awards.session.replace('/', '-'), ['Award', 'Student ID', 'Name', 'Class', 'Covers', 'Type', 'Percent', 'Amount', 'Reason', 'Note', 'Awarded by', 'Date', 'Status'],
       FIN.awards.awards.map(function (a) { return [a.id, a.studentId, a.name, a.className, a.scope, a.type, a.type === 'Percentage' ? a.percent : '', a.type === 'Percentage' ? '' : a.amount, a.reason, a.note, a.awardedBy, a.date, a.status]; })); break;
     case 'award-end': finAwardEnd(id, b.getAttribute('data-back') ? sid : ''); break;
@@ -1053,6 +1099,9 @@ function finOnClick(e) {
     case 'led-charge-run': finLedgerChargeRun(); break;
     case 'led-invoice': finLedgerInvoice(); break;
     case 'led-inv-send': finLedgerInvoiceSend(); break;
+    case 'led-link-make': finLedgerLinkMake(); break;
+    case 'led-link-copy': finLedgerLinkCopy(); break;
+    case 'led-link-cancel': finLedgerLinkCancel(); break;
     case 'led-inv-print': var pw = finPrintWindow(); finPrintInto(pw, FIN.ledgerInvoice.printHtml, 'invoice_' + sid.replace(/\//g, '-')); break;
     case 'led-close': finSet('finLedgerOut', ''); break;
     case 'undo-term': finLedgerUndo(b.getAttribute('data-session'), b.getAttribute('data-term')); break;
@@ -1069,6 +1118,7 @@ function finOnChange(e) {
   if (t.id === 'finTermSelect') { var v = t.value.split('|'); FIN.session = v[0]; FIN.term = v[1]; finLoadOverview(); }
   else if (t.id === 'finSchedTerm') { var w = t.value.split('|'); FIN.session = w[0]; FIN.term = w[1]; finLoadSchedule(); }
   else if (t.id === 'finInvTermSel') { var q = t.value.split('|'); FIN.session = q[0]; FIN.term = q[1]; finLoadInvoices(); }
+  else if (t.id === 'finInvShow') { FIN.invShow = t.value; finRenderInvoices(); }
   else if (t.id === 'finAwardSession') { finLoadAwards(t.value); }
   else if (t.id === 'finAwScope') { $('finAwCodesWrap').classList.toggle('hidden', t.value !== 'custom'); }
   else if (t.id === 'finAwType') { $('finAwPctWrap').classList.toggle('hidden', t.value !== 'Percentage'); $('finAwAmtWrap').classList.toggle('hidden', t.value === 'Percentage'); }

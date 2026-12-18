@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>School fees invoice — Learn City</title>
+<link rel="icon" type="image/png" href="icon-lcms.png">
+<style>
+  :root { --navy: #004AAD; --orange: #F8A74B; --ink: #17202a; --muted: #5b6470; --line: #e5e7eb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f6f9; color: var(--ink); font: 16px/1.5 Georgia, "Times New Roman", serif; }
+  .sheet { max-width: 720px; margin: 24px auto; background: #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.08); padding: 28px 28px 22px; }
+  .head { display: flex; align-items: center; gap: 14px; border-bottom: 4px solid var(--navy); padding-bottom: 12px; margin-bottom: 16px; }
+  .head img { height: 64px; width: auto; }
+  .head h1 { margin: 0; color: var(--navy); font-size: 24px; }
+  .head .school { font-size: 14px; color: var(--muted); }
+  .asof { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: #eef4ff; border-left: 4px solid var(--navy); padding: 8px 12px; margin: 0 0 14px; border-radius: 4px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  .actions button { font: 600 15px system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--navy); color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; cursor: pointer; }
+  .foot { font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--muted); margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .msg { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center; padding: 30px 10px; }
+  .msg.err { color: #9b1c1c; }
+  @media (max-width: 560px) { .sheet { margin: 0; border-radius: 0; padding: 18px 14px; } .head img { height: 48px; } .head h1 { font-size: 20px; } }
+  @media print { body { background: #fff; } .sheet { box-shadow: none; margin: 0; max-width: none; padding: 0; } .actions, .asof, .foot .noprint { display: none; } }
+</style>
+</head>
+<body>
+<main class="sheet" id="sheet">
+  <div class="head">
+    <img id="crest" src="img/logo-lcms.png" alt="Learn City">
+    <div><h1>Invoice</h1><div class="school" id="school">Learn City Model Schools &amp; Academy</div></div>
+  </div>
+  <div id="out"><p class="msg">Loading your invoice…</p></div>
+  <div class="foot">
+    Questions about this invoice? Contact the school at <a href="mailto:learncity@mylearncity.com">learncity@mylearncity.com</a>.
+    <span class="noprint">This page is private to your family: please do not share the link.</span>
+  </div>
+</main>
+<script>
+(function () {
+  /* The same back end as the Spark Points portal (app.js ENDPOINT). */
+  var ENDPOINT = 'https://script.google.com/macros/s/AKfycbxahzgarriiZeHw-RCWr8PivATnm1ajQa3cUcadNyyj0eNYdUFT4zbt8_yqxQSxSBqW/exec';
+  var out = document.getElementById('out');
+  function show(html) { out.innerHTML = html; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fail(text) { show('<p class="msg err">' + esc(text) + '</p>'); }
+
+  var key = (new URLSearchParams(location.search).get('k') || '').trim();
+  if (!/^[a-f0-9]{64}$/i.test(key)) { fail('This invoice link is not complete. Please open it straight from the email, or contact the school for a copy of your invoice.'); return; }
+
+  fetch(ENDPOINT, {
+    method: 'POST', mode: 'cors', referrerPolicy: 'no-referrer',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+    body: new URLSearchParams({ data: JSON.stringify({ action: 'finPublicInvoice', k: key }) })
+  }).then(function (r) { return r.json(); }).then(function (r) {
+    if (!r || !r.success) { fail((r && r.error) || 'The invoice could not be shown. Please try again later.'); return; }
+    if (r.section === 'Secondary') document.getElementById('crest').src = 'img/logo-lca.png';
+    if (r.school) document.getElementById('school').textContent = r.school;
+    document.title = 'Invoice — ' + r.name + ' — ' + r.session + ', ' + r.term;
+    if (r.withdrawn) { show('<p class="msg">' + esc(r.message) + '</p>'); return; }
+    var today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    /* The invoice itself is built (and escaped) by the school's system. */
+    show('<p class="asof">This shows the invoice as it stands today, ' + esc(today) + ', including any payment recorded since it was sent.</p>' +
+      r.html +
+      '<div class="actions"><button type="button" id="printBtn">Print or save as PDF</button></div>');
+    document.getElementById('printBtn').onclick = function () { window.print(); };
+  }).catch(function () {
+    fail('The invoice could not be loaded. Check your internet connection and try again.');
+  });
+})();
+</script>
+</body>
+</html>
