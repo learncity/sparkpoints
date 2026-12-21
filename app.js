@@ -38,6 +38,8 @@ const ALL_CLASSES = ['Pre-Nursery 1A', 'Pre-Nursery 1B', 'Pre-Nursery 2A', 'Pre-
 
 const $ = function (id) { return document.getElementById(id); };
 
+const PA_ROLE = 'PA to Head of School';
+
 let state = {
   email: '', code: '', fullName: '', role: '', assignedClasses: [], homeClass: '',
   canLog: false, canAmendDelete: false,
@@ -124,11 +126,25 @@ function enterPortal() {
   $('staffNameDisplay').textContent = state.fullName;
   $('staffRoleDisplay').textContent = state.role;
 
-  /* The Bursar works in Fees only: no class access, nothing to log. */
+  /* The Bursar works in Fees, plus Admissions and Pupil Profiles
+     (admissions.js): no class access, nothing to log. */
   if (state.role === 'Bursar') {
     document.querySelectorAll('.tabBtn').forEach(function (b) { if (b.getAttribute('data-tab') !== 'feesTab') b.classList.add('hidden'); });
+    if (typeof admShowTabs === 'function') admShowTabs();
     switchTab('feesTab');
     return;
+  }
+
+  /* PA to the Head of School: the Spark Points reports, Admissions and Pupil
+     Profiles. No logging, register, incidents or fees; the server refuses
+     those too (Code.gs verifyStaff). */
+  if (state.role === PA_ROLE) {
+    ['logTab', 'attendanceTab', 'incidentTab', 'feesTab'].forEach(function (t) {
+      const b = document.querySelector('.tabBtn[data-tab="' + t + '"]');
+      if (b) b.classList.add('hidden');
+    });
+    if (typeof admShowTabs === 'function') admShowTabs();
+    switchTab('admissionsTab');
   }
 
   /* Register Only (Pre-Nursery teachers and assistants): the register for
@@ -161,6 +177,7 @@ function enterPortal() {
     showSchoolDashboardToggle();
     showUsageTabIfAllowed();
     showFeesTabIfAllowed();
+    if (state.role !== PA_ROLE && typeof admShowTabs === 'function') admShowTabs();
     populateBulkClasses();
     populateAttendanceClasses();
     populateIncidentClasses();
@@ -232,6 +249,8 @@ function switchTab(tabId) {
     window.__feesStarted = true;
     initFeesTab();
   }
+  /* Admissions and Pupil Profiles (admissions.js) reload each time they are opened. */
+  if ((tabId === 'admissionsTab' || tabId === 'profilesTab') && typeof admOpenTab === 'function') admOpenTab(tabId);
 }
 
 /* Single-entry mode used to show every student across every one of a
@@ -1069,7 +1088,7 @@ function showClassPickerView() {
    normal portal so Governor / Head of IT / Safeguarding Team Lead / Head of
    School never need Admin Portal access just to see it. */
 
-const USAGE_VIEW_ROLES = ['Head of School', 'Head Teacher', 'School Governor', 'Head of IT', 'Safeguarding Team Lead'];
+const USAGE_VIEW_ROLES = ['Head of School', 'Head Teacher', 'School Governor', 'Head of IT', 'Safeguarding Team Lead', 'PA to Head of School'];
 let usagePeriodType = 'weekly';
 let usageOffset = 0;
 let usageRows = [];
