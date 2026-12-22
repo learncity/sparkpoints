@@ -16,15 +16,19 @@ function payN(v) { var n = Number(v); return isFinite(n) ? n : 0; }
 function payRound(n) { return Math.round(n * 100) / 100; }
 function payNet(l) { return payRound(payN(l.gross) - (payN(l.tax) + payN(l.cfCurrent) + payN(l.welfare) + payN(l.other))); }
 function payOutstanding(l) { return payRound(payN(l.cfTotal) - (payN(l.cfPaid) + payN(l.cfCurrent))); }
+/* The extra to the Cooperative on the open monthly run (0 for a one-off). */
+function payCoopExtra() { return PAY.run && !PAY.run.oneOff ? payRound(payN(PAY.run.run.coopExtra)) : 0; }
 function payTotals(lines) {
-  var t = { staffPaid: 0, gross: 0, tax: 0, childFee: 0, welfare: 0, other: 0, net: 0 };
+  var t = { staffPaid: 0, gross: 0, tax: 0, childFee: 0, welfare: 0, other: 0, net: 0, coopLine: 0 };
   lines.forEach(function (l) {
     if (!l.pay) return;
     t.gross += payN(l.gross); t.tax += payN(l.tax); t.childFee += payN(l.cfCurrent); t.welfare += payN(l.welfare); t.other += payN(l.other);
     var n = payNet(l); t.net += n; if (n > 0) t.staffPaid++;
+    if (l.isCoop) t.coopLine += n;
   });
   Object.keys(t).forEach(function (k) { t[k] = payRound(t[k]); });
-  t.cooperative = t.welfare; t.fileTotal = payRound(t.net + t.cooperative);
+  t.coopExtra = payCoopExtra();
+  t.cooperative = payRound(t.welfare + t.coopExtra); t.fileTotal = payRound(t.net + t.cooperative);
   return t;
 }
 
@@ -150,6 +154,7 @@ function payCell(i, f, v, E, w) {
 
 function payFlags(l) {
   var f = '';
+  if (l.isCoop) f += ' <span title="The Cooperative Society, from the staff register. Paid the amount as it is." style="' + PAY_TAG + 'background:#ECFDF5;color:#047857">cooperative</span>';
   if (l.outsider) f += ' <span title="Bank details were typed into this payment, not taken from the staff register" style="' + PAY_TAG + 'background:#FFF7ED;color:#9A3412">not on staff register</span>';
   if (l.leftStaff) f += ' <span title="Marked Left in the staff register" style="' + PAY_TAG + 'background:#F3F4F6;color:#374151">left</span>';
   if (l.bankChanged) f += ' <span title="Bank details differ from the last approved monthly payroll" style="' + PAY_TAG + 'background:#FEF2F2;color:#B91C1C">bank changed</span>';
@@ -164,7 +169,8 @@ function payRowHtmlOneOff(l, i, E) {
   return '<tr data-pay-row="' + i + '"' + (hide ? ' style="display:none"' : (!l.pay ? ' style="color:#9CA3AF"' : '')) + '>' +
     '<td style="white-space:nowrap">' + escapeHtml(l.name) + payFlags(l) + '<br><span class="subtitle" style="font-size:12px">' + escapeHtml(l.bankName) + ' ' + escapeHtml(l.accountNo) + '</span></td>' +
     '<td style="text-align:center">' + (E ? '<input type="checkbox" data-pay-f="pay" data-i="' + i + '"' + (l.pay ? ' checked' : '') + ' aria-label="Pay">' : (l.pay ? '&#10003;' : 'not paid')) + '</td>' +
-    payCell(i, 'gross', l.gross, E, 110) + payCell(i, 'tax', l.tax, E) + payCell(i, 'other', l.other, E) +
+    payCell(i, 'gross', l.gross, E, 110) +
+    (l.isCoop ? '<td class="subtitle" style="text-align:center">-</td><td class="subtitle" style="text-align:center">-</td>' : payCell(i, 'tax', l.tax, E) + payCell(i, 'other', l.other, E)) +
     '<td>' + (E ? '<input type="text" maxlength="200" data-pay-f="otherNote" data-i="' + i + '" value="' + escapeHtml(l.otherNote) + '" style="width:120px" aria-label="Note">' : escapeHtml(l.otherNote)) + '</td>' +
     '<td data-pay-net="' + i + '" style="text-align:right;font-weight:bold;' + (l.pay && net <= 0 ? 'color:#B91C1C' : '') + '">' + (l.pay ? finMoney(net) : '-') + '</td>' +
     (E ? '<td><button type="button" class="linkBtn" data-pay="remove-line" data-i="' + i + '" title="Remove from this payment">Remove</button></td>' : '') + '</tr>';
@@ -195,11 +201,11 @@ function payTotalsHtml() {
   var card = function (label, v, cls) { return '<div class="statCard"><span class="statLabel">' + label + '</span><span class="statValue ' + (cls || '') + '">' + v + '</span></div>'; };
   if (PAY.run.oneOff) {
     return card('People paid', t.staffPaid) + card('Amount', finMoney(t.gross)) + card('Tax', finMoney(t.tax)) +
-      card('Other deductions', finMoney(t.other)) + card('File total (net)', finMoney(t.fileTotal), 'good');
+      card('Other deductions', finMoney(t.other)) + (t.coopLine ? card('To the Cooperative', finMoney(t.coopLine)) : '') + card('File total (net)', finMoney(t.fileTotal), 'good');
   }
   return card('Staff paid', t.staffPaid) + card('Gross', finMoney(t.gross)) + card('Tax', finMoney(t.tax)) + card('Child fees', finMoney(t.childFee)) +
     card('Other deductions', finMoney(t.other)) + card('Net salaries', finMoney(t.net), 'good') +
-    card('Cooperative (welfare)', finMoney(t.cooperative)) + card('File total', finMoney(t.fileTotal));
+    card(t.coopExtra ? 'Cooperative (welfare + extra)' : 'Cooperative (welfare)', finMoney(t.cooperative)) + card('File total', finMoney(t.fileTotal));
 }
 
 function payRenderRun() {
@@ -236,11 +242,12 @@ function payRenderRun() {
     var inRun = {};
     r.lines.forEach(function (l) { if (!l.outsider) inRun[l.staffId] = true; });
     var opts = r.registerStaff.filter(function (s) { return !inRun[s.id]; }).map(function (s) {
-      return '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.name) + (s.status !== 'Active' ? ' (left)' : '') + '</option>';
+      return '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.name) + (s.type === 'Cooperative' ? ' (cooperative)' : s.status !== 'Active' ? ' (left)' : '') + '</option>';
     }).join('');
     oneOffAdd =
       '<div class="finForm"><label>Add from the staff register<select id="payAddStaff"><option value="">Choose a person...</option>' + opts + '</select></label>' +
       '<button type="button" data-pay="add-staff">Add</button> <button type="button" class="linkBtn" data-pay="add-all">Add all active staff</button></div>' +
+      '<p class="subtitle">The Cooperative Society is in this list too. It is paid the amount as it is, with no tax or other deduction, under this payment\u2019s narration.</p>' +
       '<details style="margin:6px 0"><summary>Add someone not on the staff register</summary>' +
       '<datalist id="payBankList2">' + r.banks.map(function (b) { return '<option value="' + escapeHtml(b.name) + '">' + escapeHtml(b.code) + '</option>'; }).join('') + '</datalist>' +
       '<div class="finForm"><label>Name on bank account<input id="payOtherName" type="text" maxlength="100" style="min-width:220px"></label>' +
@@ -249,9 +256,21 @@ function payRenderRun() {
       '<button type="button" data-pay="add-other">Add</button></div>' +
       '<p class="subtitle">Use this only for someone who is not staff (a contractor, say). They are paid from the details typed here, and the checker sees them marked <em>not on staff register</em>.</p></details>';
   }
+  /* Monthly: the Cooperative gets total welfare plus any extra typed here. */
+  var ct = payTotals(r.lines);
   var coopRow = r.oneOff ? '' : r.cooperative ? '<tr style="background:#F9FAFB"><td><strong>' + escapeHtml(r.cooperative.name) + '</strong><br><span class="subtitle" style="font-size:12px">' +
-    escapeHtml(r.cooperative.bankName) + ' ' + escapeHtml(r.cooperative.accountNo) + ' — receives total welfare</span></td><td colspan="10"></td><td id="payCoopCell" style="text-align:right;font-weight:bold">' +
-    finMoney(payTotals(r.lines).cooperative) + '</td><td></td></tr>' : '';
+    escapeHtml(r.cooperative.bankName) + ' ' + escapeHtml(r.cooperative.accountNo) + ' — receives total welfare' + (E ? ', plus any extra' : (ct.coopExtra ? ' plus the extra' : '')) + '</span></td>' +
+    '<td colspan="7" class="subtitle" style="text-align:right;font-size:12px">' + (E || ct.coopExtra ? 'Welfare, then extra amount and what it is for &rarr;' : '') + '</td>' +
+    '<td id="payCoopWelfare" style="text-align:right">' + finMoney(ct.welfare) + '</td>' +
+    (E ? '<td><input type="number" min="0" step="any" inputmode="decimal" id="payCoopExtra" value="' + (ct.coopExtra ? ct.coopExtra : '') + '" style="width:92px" aria-label="Extra amount to the Cooperative"></td>' +
+      '<td><input type="text" maxlength="200" id="payCoopNote" value="' + escapeHtml(run.coopExtraNote || '') + '" placeholder="e.g. arrears" style="width:110px" aria-label="What the extra is for"></td>'
+      : '<td style="text-align:right">' + (ct.coopExtra ? finMoney(ct.coopExtra) : '') + '</td><td>' + escapeHtml(run.coopExtraNote || '') + '</td>') +
+    '<td id="payCoopCell" style="text-align:right;font-weight:bold">' + finMoney(ct.cooperative) + '</td><td></td></tr>' : '';
+  var mixWarn = '';
+  if (r.oneOff && r.lines.some(function (l) { return l.isCoop && l.pay; }) && r.lines.some(function (l) { return !l.isCoop && l.pay; })) {
+    mixWarn = '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED"><strong>This payment mixes the Cooperative Society with other people.</strong> ' +
+      'Everyone in it goes out with the same narration (' + escapeHtml(run.narration) + '). A payment to the Cooperative is normally a one-off of its own.</p>';
+  }
 
   finSet('finBody',
     '<button type="button" class="linkBtn" data-pay="back">&larr; All payroll</button>' +
@@ -263,7 +282,7 @@ function payRenderRun() {
       r.problems.slice(0, 15).map(function (p) { return '<li>' + escapeHtml(p) + '</li>'; }).join('') + (r.problems.length > 15 ? '<li>and ' + (r.problems.length - 15) + ' more</li>' : '') + '</ul></div>' : '') +
     (r.canDecide ? '<p class="subtitle">' + (r.oneOff ? 'Check each person and amount, and look carefully at anyone marked <em>not on staff register</em> or <em>bank changed</em>.'
       : 'Check the figures against last month, and look for anyone marked <em>new</em> or <em>bank changed</em>.') + ' Approving emails the payment file to the Head of IT.</p>' : '') +
-    oneOffTop +
+    oneOffTop + mixWarn +
     '<div class="statGrid" id="payTotals">' + payTotalsHtml() + '</div>' +
     '<div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">' + actions.join(' ') + '</div>' +
     '<input id="paySearch" type="search" placeholder="Find a name" value="' + escapeHtml(PAY.filter) + '" style="min-width:200px;margin-bottom:6px">' +
@@ -271,7 +290,8 @@ function payRenderRun() {
     (r.lines.map(function (l, i) { return payRowHtml(l, i, E); }).join('') ||
       '<tr><td colspan="8" class="subtitle">Nobody added yet.</td></tr>') + coopRow + '</tbody></table></div>' + oneOffAdd +
     (E ? '<p class="subtitle">' + (r.oneOff ? 'Net is worked out for you: Amount − (Tax + Other deduction).'
-      : 'Net is worked out for you: Gross − (Tax + Child fee this month + Welfare + Other). Untick <em>Pay</em> for anyone not being paid this month.') +
+      : 'Net is worked out for you: Gross − (Tax + Child fee this month + Welfare + Other). Untick <em>Pay</em> for anyone not being paid this month. ' +
+        'An extra amount to the Cooperative belongs to this month only; it is not copied into the next month.') +
       ' Save before leaving this page.</p>' : ''));
 }
 
@@ -284,7 +304,12 @@ function payRefreshRow(i) {
   var row = document.querySelector('[data-pay-row="' + i + '"]');
   if (row) row.style.color = l.pay ? '' : '#9CA3AF';
   finSet('payTotals', payTotalsHtml());
-  var c = $('payCoopCell'); if (c) c.textContent = finMoney(payTotals(PAY.run.lines).cooperative);
+  payRefreshCoop();
+}
+function payRefreshCoop() {
+  var t = payTotals(PAY.run.lines);
+  var c = $('payCoopCell'); if (c) c.textContent = finMoney(t.cooperative);
+  var w = $('payCoopWelfare'); if (w) w.textContent = finMoney(t.welfare);
 }
 
 function payLinesPayload() {
@@ -301,6 +326,7 @@ function paySave(then) {
   finMsg('Saving...', true);
   var body = { runId: runId, lines: payLinesPayload() };
   if (PAY.run.oneOff) { body.title = PAY.run.run.title; body.narration = String(PAY.run.run.narration || '').toUpperCase(); }
+  else { body.coopExtra = PAY.run.run.coopExtra === undefined ? '' : PAY.run.run.coopExtra; body.coopExtraNote = PAY.run.run.coopExtraNote || ''; }
   return call('payroll.saveRun', body).then(function (r) {
     if (!r || !r.success) { finMsg((r && r.error) || 'Not saved. Nothing was changed.'); return false; }
     PAY.dirty = false;
@@ -312,9 +338,11 @@ function paySave(then) {
 }
 
 function payTotalsText(t) {
-  if (PAY.run.oneOff) return t.staffPaid + ' people, file total <strong>' + finMoney(t.fileTotal) + '</strong>, narration <strong>' + escapeHtml(PAY.run.run.narration) + '</strong>';
-  return t.staffPaid + ' staff, net salaries <strong>' + finMoney(t.net) + '</strong>, Cooperative <strong>' + finMoney(t.cooperative) +
-    '</strong>, file total <strong>' + finMoney(t.fileTotal) + '</strong>';
+  if (PAY.run.oneOff) return t.staffPaid + ' people' + (t.coopLine ? ' (including the Cooperative Society, ' + finMoney(t.coopLine) + ')' : '') +
+    ', file total <strong>' + finMoney(t.fileTotal) + '</strong>, narration <strong>' + escapeHtml(PAY.run.run.narration) + '</strong>';
+  return t.staffPaid + ' staff, net salaries <strong>' + finMoney(t.net) + '</strong>, Cooperative <strong>' + finMoney(t.cooperative) + '</strong>' +
+    (t.coopExtra ? ' (welfare ' + finMoney(t.welfare) + ' + extra ' + finMoney(t.coopExtra) + (PAY.run.run.coopExtraNote ? ' for ' + escapeHtml(PAY.run.run.coopExtraNote) : '') + ')' : '') +
+    ', file total <strong>' + finMoney(t.fileTotal) + '</strong>';
 }
 
 function paySubmit() {
@@ -391,7 +419,7 @@ function payDownloadCsv() {
   var rows = r.lines.map(function (l) {
     return [l.name, payN(l.gross), payN(l.tax), payN(l.cfTotal), payN(l.cfPaid), payN(l.cfCurrent), payOutstanding(l), payN(l.welfare), payN(l.other), l.otherNote, l.pay ? payNet(l) : 0, l.pay ? 'Yes' : 'No'];
   });
-  if (r.cooperative) rows.push([r.cooperative.name, '', '', '', '', '', '', '', '', 'Total welfare', t.cooperative, '']);
+  if (r.cooperative) rows.push([r.cooperative.name, '', '', '', '', '', '', t.welfare, '', t.coopExtra ? 'Total welfare + extra ' + t.coopExtra + ' (' + (r.run.coopExtraNote || '') + ')' : 'Total welfare', t.cooperative, '']);
   rows.push(['TOTAL', t.gross, t.tax, '', '', t.childFee, '', t.welfare, t.other, '', t.net, '']);
   finDownloadCsv('payroll_' + r.run.label.replace(' ', '_'), ['Name', 'Gross Salary', 'Tax', 'Child Fee Total', 'Child Fee Paid', 'Child Fee This Month', 'Child Fee Outstanding',
     'Welfare', 'Other deduction', 'Other note', 'Net Salary', 'Paid this month'], rows);
@@ -413,11 +441,11 @@ function payNewLine(extra) {
 function payAddStaff(all) {
   var r = PAY.run, have = {};
   r.lines.forEach(function (l) { if (!l.outsider) have[l.staffId] = true; });
-  var pick = all ? r.registerStaff.filter(function (s) { return s.status === 'Active' && !have[s.id]; })
+  var pick = all ? r.registerStaff.filter(function (s) { return s.status === 'Active' && s.type !== 'Cooperative' && !have[s.id]; })
     : r.registerStaff.filter(function (s) { return s.id === $('payAddStaff').value; });
   if (!pick.length) { finMsg(all ? 'Everyone active is already in this payment.' : 'Choose a person to add.'); return; }
   pick.forEach(function (s) {
-    r.lines.push(payNewLine({ staffId: s.id, name: s.name, bankName: s.bankName, bankCode: s.bankCode, accountNo: s.accountNo, leftStaff: s.status !== 'Active' }));
+    r.lines.push(payNewLine({ staffId: s.id, name: s.name, bankName: s.bankName, bankCode: s.bankCode, accountNo: s.accountNo, leftStaff: s.status !== 'Active', isCoop: s.type === 'Cooperative' }));
   });
   finMsg(''); PAY.dirty = true; payRenderRun();
 }
@@ -547,6 +575,8 @@ function payOnInput(e) {
   if (t.id === 'payOneNarr') { PAY.narrEdited = true; return; }
   if (t.id === 'payRunTitle' && PAY.run) { PAY.run.run.title = t.value; PAY.dirty = true; return; }
   if (t.id === 'payRunNarr' && PAY.run) { PAY.run.run.narration = t.value.toUpperCase(); PAY.dirty = true; return; }
+  if (t.id === 'payCoopExtra' && PAY.run) { PAY.run.run.coopExtra = t.value; PAY.dirty = true; finSet('payTotals', payTotalsHtml()); payRefreshCoop(); return; }
+  if (t.id === 'payCoopNote' && PAY.run) { PAY.run.run.coopExtraNote = t.value; PAY.dirty = true; return; }
   if (t.id === 'paySearch') {
     PAY.filter = t.value.trim().toLowerCase();
     PAY.run.lines.forEach(function (l, i) {
