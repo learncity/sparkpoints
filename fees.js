@@ -58,7 +58,7 @@ function initFeesTab() {
 }
 
 function finBuildShell() {
-  var subs = [['overview', 'Overview'], ['students', 'Students'], ['invoices', 'Invoices'], ['awards', 'Scholarships'], ['report', 'Payments report'],
+  var subs = [['overview', 'Overview'], ['students', 'Students'], ['invoices', 'Invoices'], ['services', 'Optional services'], ['awards', 'Scholarships'], ['report', 'Payments report'],
     ['schedule', FIN.canEdit ? 'New term' : 'Fee schedule']];
   /* Payroll (payroll.js): Bursar, Head of IT and Head of School only. */
   if (typeof payAllowed === 'function' && payAllowed()) subs.push(['payroll', 'Payroll']);
@@ -94,6 +94,7 @@ function finGoSub(name) {
   else if (name === 'payroll') payShow();
   else if (name === 'invoices') finLoadInvoices();
   else if (name === 'awards') finLoadAwards();
+  else if (name === 'services') finLoadServices();
   else finLoadSchedule();
 }
 
@@ -248,12 +249,12 @@ function finRenderLedger() {
     '<label>Reason<select id="finDiscReason">' + reasons + '</select></label>' +
     '<label>Note<input id="finDiscNote" type="text" maxlength="200" placeholder="Required if reason is Other"></label>' +
     '<button type="button" data-fin="disc-review">Review discount</button></div>' +
-    '<h3>Add a charge (meals, shuttle, other)</h3><div class="finForm">' +
-    '<label>Item<select id="finChargeItem"><option value="MEA">Meals</option><option value="SHT">Shuttle</option><option value="ASC">After School Care</option><option value="ASL">After School Lessons</option><option value="BAL">Ballet</option><option value="KAR">Karate</option><option value="COD">Coding</option><option value="EXT">Extra Tuition / Lessons</option><option value="EXC">Excursion</option><option value="JSC">NECO - JSCE</option><option value="WXT">WAEC - WASSCE (External)</option><option value="WIN">WAEC - WASSCE (Internal)</option><option value="NSC">NECO - SSCE</option><option value="OTH">Other charge</option></select></label>' +
+    '<h3>Add a one-off charge (excursion, exam, other)</h3><div class="finForm">' +
+    '<label>Item<select id="finChargeItem"><option value="EXC">Excursion</option><option value="JSC">NECO - JSCE</option><option value="WXT">WAEC - WASSCE (External)</option><option value="WIN">WAEC - WASSCE (Internal)</option><option value="NSC">NECO - SSCE</option><option value="OTH">Other charge</option></select></label>' +
     '<label>Amount (₦)<input id="finChargeAmount" type="number" min="1" step="any" inputmode="decimal"></label>' +
     '<label>Note<input id="finChargeNote" type="text" maxlength="200"></label>' +
-    '<label class="check"><input type="checkbox" id="finChargeRecurring"> Repeat every term</label>' +
     '<button type="button" data-fin="charge-review">Review charge</button></div>' +
+    '<p class="subtitle">Meals, Shuttle, clubs and Extra Lessons are set on the <button type="button" class="linkBtn" data-fin-sub="services">Optional services</button> page, where they repeat every term until unticked.</p>' +
     '<h3>Fee profile</h3><div class="finForm">' +
     '<label>Learner<select id="finProfLearner"><option' + (s.learnerType === 'New' ? ' selected' : '') + '>New</option><option' + (s.learnerType === 'Returning' ? ' selected' : '') + '>Returning</option></select></label>' +
     (/^SSS/.test(s.className) ? '<label>Track<select id="finProfTrack"><option' + (s.track === 'Science' ? ' selected' : '') + '>Science</option><option' + (s.track === 'Arts & Commercial' ? ' selected' : '') + '>Arts &amp; Commercial</option></select></label>' : '') +
@@ -331,7 +332,7 @@ function finDiscReview() {
   });
 }
 function finChargeReview() {
-  var s = FIN.ledger.student, amount = Number($('finChargeAmount').value), code = $('finChargeItem').value, note = $('finChargeNote').value.trim(), rec = $('finChargeRecurring').checked;
+  var s = FIN.ledger.student, amount = Number($('finChargeAmount').value), code = $('finChargeItem').value, note = $('finChargeNote').value.trim(), rec = false;
   var label = $('finChargeItem').options[$('finChargeItem').selectedIndex].text;
   if (!(amount > 0)) { finMsg('Enter the charge amount.'); return; }
   if (code === 'OTH' && note.length < 3) { finMsg('Describe the charge in the note.'); return; }
@@ -500,7 +501,8 @@ function finRenderSchedule() {
     html += step(4, 'The school roll', '<p class="subtitle">Bring the fee records up to date with the school roll: class moves, New pupils becoming Returning at a new school year, and pupils who have left. Then create fee records for anyone new.</p>' +
       '<button type="button" data-fin="roll-preview">Check the school roll</button><div id="finRollOut"></div>' +
       '<h4 style="margin:14px 0 4px 0">Pupils with no fee record</h4><div id="finNewPupils"><p class="subtitle">Checking the school roll...</p></div>');
-    html += step(5, 'Charge the term', '<p class="subtitle">Preview first. Nothing is charged until you press the second button.</p>' +
+    html += step(5, 'Charge the term', '<p class="subtitle">Optional services (meals, shuttle, clubs, extra lessons) are charged with the term. Check their prices and who has them first: ' +
+      '<button type="button" class="linkBtn" data-fin-sub="services">Optional services</button>. Preview first. Nothing is charged until you press the second button.</p>' +
       '<button type="button" data-fin="chg-preview">Preview the charge for ' + escapeHtml(r.session + ' ' + r.term) + '</button><div id="finChgOut"></div>');
     html += step(6, 'Send invoices', '<p class="subtitle">Once the term is charged, send every family its invoice.</p><button type="button" data-fin-sub="invoices">Go to Invoices</button>');
     html += '<div style="border:2px solid #9b1c1c;border-radius:8px;padding:10px 14px;margin:26px 0 10px 0"><h3 style="margin:4px 0;color:#9b1c1c">Reset this term</h3>' +
@@ -653,6 +655,8 @@ function finChargePreview() {
       list('Award not applied — already charged', s.awardNotApplied, function (i) { return who(i) + ': ' + escapeHtml(i.awardId + ' ' + i.reason) + '. Apply it as a one-off discount.'; }, true) +
       list('No fee column — profile incomplete', s.noVariantList, who, true) +
       list('Fee column with no schedule for this term', s.noSchedule, function (i) { return escapeHtml(i.name) + ' — ' + escapeHtml(i.variant); }, true) +
+      list('Optional service with no price — left off', s.noServicePrice, function (i) { return who(i) + ': ' + escapeHtml(i.items.join(', ')) + '. Set the price on the Optional services page.'; }, true) +
+      (s.services ? '<p class="subtitle">Includes ' + s.services + ' optional service charge' + (s.services === 1 ? '' : 's') + ' (meals, shuttle and the like).</p>' : '') +
       (FIN.canEdit && s.students > 0 ? '<button type="button" data-fin="chg-run">Charge ' + s.students + ' pupil' + (s.students === 1 ? '' : 's') + '</button>' : ''));
   }).catch(function () { finSet('finChgOut', ''); finMsg('Could not reach the server.'); });
 }
@@ -736,7 +740,8 @@ function finRenderInvoices() {
   });
   var rows = shown.map(function (a) {
     return '<tr data-fin-student="' + escapeHtml(a.id) + '" style="cursor:pointer"><td>' + escapeHtml(a.name) + '</td><td>' + escapeHtml(a.className) + '</td><td>' + escapeHtml(a.invoiceNo) + '</td><td>' +
-      escapeHtml(a.status) + (a.changed ? ' <span title="The balance has changed since this invoice was sent" style="color:#4338CA">(balance since changed)</span>' : '') +
+      escapeHtml(a.status) + (a.feesChanged ? ' <span title="Charges or discounts for the term have changed since this invoice was sent" style="color:#BE123C">(bill changed since sent)</span>'
+        : a.changed ? ' <span title="The balance has changed since this invoice was sent" style="color:#4338CA">(balance since changed)</span>' : '') +
       '</td><td>' + escapeHtml(a.sentAt) + '</td><td>' + finMoney(a.due) + '</td><td>' + (a.opens ? a.opens + '×' : '') + '</td></tr>';
   }).join('') || '<tr><td colspan="7" class="subtitle">' + (r.rows.length ? 'Nobody in this list.' : 'Nobody has been charged for this term yet.') + '</td></tr>';
   var showSel = '<label>Show <select id="finInvShow">' + [['all', 'All invoices'], ['withResults', 'Sent with results'], ['byBursar', 'Sent from the Fees tab'], ['notYet', 'Not sent yet']]
@@ -749,6 +754,7 @@ function finRenderInvoices() {
     '<div class="finForm"><label>To<select id="finInvClass">' + classOpts + '</select></label>' +
     '<label>Pay by (optional)<input id="finInvPayBy" type="date"></label>' +
     '<label class="check"><input type="checkbox" id="finInvSkipNil" checked> Skip families with nothing to pay</label>' +
+    (c.feesChanged ? '<label class="check"><input type="checkbox" id="finInvChanged"> Only families whose bill has changed since their invoice (' + c.feesChanged + ')</label>' : '') +
     '<button type="button" data-fin="inv-send-preview">Preview</button></div><div id="finInvSendOut"></div>' +
     (c.failed ? '<p><button type="button" data-fin="inv-retry">Try the ' + c.failed + ' failed one' + (c.failed === 1 ? '' : 's') + ' again</button></p>' : '');
 
@@ -779,7 +785,8 @@ function finInvSendParams(onlyFailed) {
     session: FIN.invList.session, term: FIN.invList.term,
     className: onlyFailed ? '' : ($('finInvClass') ? $('finInvClass').value : ''),
     payBy: $('finInvPayBy') ? $('finInvPayBy').value : '',
-    skipNilDue: $('finInvSkipNil') ? $('finInvSkipNil').checked : true, onlyFailed: !!onlyFailed
+    skipNilDue: $('finInvSkipNil') ? $('finInvSkipNil').checked : true, onlyFailed: !!onlyFailed,
+    changedOnly: !onlyFailed && !!($('finInvChanged') && $('finInvChanged').checked)
   };
 }
 function finInvSendPreview(onlyFailed) {
@@ -790,9 +797,10 @@ function finInvSendPreview(onlyFailed) {
     finMsg('');
     var names = function (l) { return l.map(function (w) { return escapeHtml(w.name) + ' (' + escapeHtml(w.className) + ')'; }).join(', '); };
     finSet('finInvSendOut',
-      '<p><strong>' + x.toSend + '</strong> invoice' + (x.toSend === 1 ? '' : 's') + ' to send' + (p.className ? ' to ' + escapeHtml(p.className) : '') + ', totalling <strong>' + finMoney(x.totalDue) + '</strong>' +
+      '<p><strong>' + x.toSend + '</strong> ' + (p.changedOnly ? 'updated ' : '') + 'invoice' + (x.toSend === 1 ? '' : 's') + ' to send' + (p.className ? ' to ' + escapeHtml(p.className) : '') + ', totalling <strong>' + finMoney(x.totalDue) + '</strong>' +
+      (p.changedOnly ? '. Each says it replaces the one sent before' : '') +
       (p.payBy ? ', pay by ' + escapeHtml(p.payBy) : '') + '.</p><ul>' +
-      (x.alreadySent ? '<li>' + x.alreadySent + ' already sent for this term — not sent again. To send one again, do it from that pupil\'s page.</li>' : '') +
+      (x.alreadySent ? '<li>' + x.alreadySent + ' already sent for this term' + (p.changedOnly ? ' with the bill unchanged' : '') + ' — not sent again. To send one again, do it from that pupil\'s page.</li>' : '') +
       (x.nilDue ? '<li>' + x.nilDue + ' with nothing to pay — skipped.</li>' : '') +
       (x.noEmail.length ? '<li style="color:#BE123C">' + x.noEmail.length + ' with no parent email: ' + names(x.noEmail) + '. Print theirs.</li>' : '') +
       (x.notCharged.length ? '<li style="color:#BE123C">' + x.notCharged.length + ' not charged for this term, so no invoice: ' + names(x.notCharged.slice(0, 20)) + (x.notCharged.length > 20 ? '...' : '') + '</li>' : '') +
@@ -903,6 +911,7 @@ function finLedgerChargePreview() {
       '<tr><td><strong>Net</strong></td><td style="text-align:right"><strong>' + finMoney(r.net) + '</strong></td></tr></tbody></table>' +
       (r.catchUp && r.catchUp.length ? '<p class="subtitle">This pupil joined this session (' + escapeHtml(r.joined) + ') and has not been charged before, so the annual fees are added.</p>' : '') +
       (r.notChargedEarlier ? '<p class="subtitle">No charges for an earlier term this session, but on the books from before, so only this term is charged. If they actually joined this term, set Joined on their fee profile first.</p>' : '') +
+      (r.noPrice && r.noPrice.length ? '<p style="color:#BE123C">Left off, no price set: ' + escapeHtml(r.noPrice.join(', ')) + '. Set it on the Optional services page.</p>' : '') +
       (r.examFlags && r.examFlags.length ? '<p style="color:#BE123C">Not added: ' + r.examFlags.map(function (f) { return escapeHtml(f.name) + ' ' + finMoney(f.amount); }).join(', ') +
         '. Add it with Add charge if they will sit the exam.</p>' : '') +
       '<button type="button" data-fin="led-charge-run">Charge ' + finMoney(r.net) + '</button> <button type="button" class="linkBtn" data-fin="led-close">Cancel</button>');
@@ -1105,6 +1114,10 @@ function finOnClick(e) {
     case 'led-inv-print': var pw = finPrintWindow(); finPrintInto(pw, FIN.ledgerInvoice.printHtml, 'invoice_' + sid.replace(/\//g, '-')); break;
     case 'led-close': finSet('finLedgerOut', ''); break;
     case 'undo-term': finLedgerUndo(b.getAttribute('data-session'), b.getAttribute('data-term')); break;
+    case 'svc-save': finSvcSave(); break;
+    case 'svc-prices': finSvcSavePrices(); break;
+    case 'svc-email': finSvcEmail(); break;
+    case 'svc-all': finSvcColumn(b.getAttribute('data-code'), true); break;
     case 'copy-sched': var f = $('finCopyFrom').value.split('|');
       call('finCopySchedule', { fromSession: f[0], fromTerm: f[1], toSession: $('finCopyToSession').value.trim(), toTerm: $('finCopyToTerm').value })
         .then(function (r) { if (r && r.success) { finMsg('Copied ' + r.lines + ' fee lines. Now adjust any amounts that changed.', true); FIN.session = $('finCopyToSession').value.trim(); FIN.term = $('finCopyToTerm').value; FIN.sessions = []; finLoadSchedule(); } else finMsg((r && r.error) || 'Not copied.'); }).catch(finFail); break;
@@ -1119,6 +1132,12 @@ function finOnChange(e) {
   else if (t.id === 'finSchedTerm') { var w = t.value.split('|'); FIN.session = w[0]; FIN.term = w[1]; finLoadSchedule(); }
   else if (t.id === 'finInvTermSel') { var q = t.value.split('|'); FIN.session = q[0]; FIN.term = q[1]; finLoadInvoices(); }
   else if (t.id === 'finInvShow') { FIN.invShow = t.value; finRenderInvoices(); }
+  else if (t.id === 'finSvcTerm') { var sv = t.value.split('|'); FIN.session = sv[0]; FIN.term = sv[1]; finLoadServices(); }
+  else if (t.id === 'finSvcClass') {
+    if (finSvcChanges().length && !window.confirm('You have changes for ' + FIN.svc.className + ' that are not saved. Leave without saving?')) { t.value = FIN.svc.className; return; }
+    finLoadServices(t.value);
+  }
+  else if (t.getAttribute && t.getAttribute('data-svc-on') !== null) { finSvcToggle(t); }
   else if (t.id === 'finAwardSession') { finLoadAwards(t.value); }
   else if (t.id === 'finAwScope') { $('finAwCodesWrap').classList.toggle('hidden', t.value !== 'custom'); }
   else if (t.id === 'finAwType') { $('finAwPctWrap').classList.toggle('hidden', t.value !== 'Percentage'); $('finAwAmtWrap').classList.toggle('hidden', t.value === 'Percentage'); }
@@ -1128,10 +1147,180 @@ function finOnChange(e) {
 }
 function finOnInput(e) {
   if (e.target.id === 'finSearch') { FIN.filter.query = e.target.value; finRenderStudentRows(); }
+  else if (e.target.getAttribute && e.target.getAttribute('data-svc-amt') !== null) finSvcCount();
 }
 /* Leaving the page mid-send would stop it part-way. It is safe to resume, but
    better not to stop by accident. */
 window.addEventListener('beforeunload', function (e) {
   if (FIN.sending) { e.preventDefault(); e.returnValue = ''; }
 });
+
+/* ---------- optional services (meals, shuttle, clubs, extra lessons) ---------- */
+
+function finLoadServices(className) {
+  finSet('finBody', '<p class="subtitle">Loading...</p>');
+  call('finGetServices', { session: FIN.session, term: FIN.term, className: className || (FIN.svc && FIN.svc.className) || '' }).then(function (r) {
+    if (!r || !r.success) { finSet('finBody', ''); finMsg((r && r.error) || 'Could not load optional services.'); return; }
+    FIN.svc = r; FIN.session = r.session; FIN.term = r.term; FIN.canEdit = !!r.canEdit;
+    if (r.sessions && r.sessions.length) FIN.sessions = r.sessions;
+    finRenderServices();
+  }).catch(function () { finSet('finBody', ''); finMsg('Could not reach the server.'); });
+}
+
+function finSvcPriceHint(code, section) {
+  var p = FIN.svc.prices[section] && FIN.svc.prices[section][code];
+  return p ? finMoney(p.amount) : 'no price';
+}
+
+function finRenderServices(resultHtml) {
+  var r = FIN.svc, E = FIN.canEdit;
+  var review = Object.keys(r.toReview), reviewTotal = review.reduce(function (n, k) { return n + r.toReview[k]; }, 0);
+  var classOpts = r.classes.map(function (c) {
+    return '<option value="' + escapeHtml(c) + '"' + (c === r.className ? ' selected' : '') + '>' + escapeHtml(c) + (r.toReview[c] ? ' (' + r.toReview[c] + ' to check)' : '') + '</option>';
+  }).join('');
+  var prices = '<details' + (E && !Object.keys(r.prices.Primary || {}).some(function (k) { return r.prices.Primary[k]; }) ? ' open' : '') + '><summary><strong>Prices for ' + escapeHtml(r.session + ', ' + r.term) + '</strong></summary>' +
+    '<p class="subtitle">Per term, by section. A blank uses the price carried from an earlier term (shown in grey). 0 means not offered in that section.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Service</th>' + r.sections.map(function (sec) { return '<th>' + escapeHtml(sec) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    r.items.map(function (i) {
+      return '<tr><td>' + escapeHtml(i.name) + '</td>' + r.sections.map(function (sec) {
+        var p = r.prices[sec][i.code];
+        var own = p && !p.from ? p.amount : '';
+        var carried = p && p.from ? 'carried ' + finMoney(p.amount) : '';
+        return '<td>' + (E ? '<input type="number" min="0" step="any" data-svc-price="' + escapeHtml(i.code) + '" data-section="' + escapeHtml(sec) + '" value="' + own + '" placeholder="' + escapeHtml(carried) + '" style="width:130px">'
+          : (p ? finMoney(p.amount) + (p.from ? ' <span class="subtitle">(from ' + escapeHtml(p.from) + ')</span>' : '') : '—')) + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>' + (E ? '<button type="button" data-fin="svc-prices">Save prices</button>' : '') + '</details>';
+  var head = '<th style="position:sticky;left:0;background:#fff;z-index:1">Pupil</th>' + r.items.map(function (i) {
+    return '<th style="min-width:118px">' + escapeHtml(i.name) + '<div class="subtitle" style="font-size:11px;font-weight:normal">' + escapeHtml(finSvcPriceHint(i.code, (r.pupils[0] || {}).section || 'Primary')) + '</div>' +
+      (E ? '<button type="button" class="linkBtn" data-fin="svc-all" data-code="' + escapeHtml(i.code) + '" style="font-size:11px">tick all</button>' : '') + '</th>';
+  }).join('');
+  var rows = r.pupils.map(function (p) {
+    return '<tr><td style="position:sticky;left:0;background:#fff">' + escapeHtml(p.name) + (p.charged ? '' : '<div class="subtitle" style="font-size:11px">not charged for ' + escapeHtml(r.term) + ' yet</div>') + '</td>' +
+      r.items.map(function (i) {
+        var c = p.cells[i.code];
+        if (c.inSchedule) return '<td class="subtitle" style="font-size:12px">in the fee schedule</td>';
+        var on = c.on || c.suggested;
+        var price = c.own ? c.ownAmount : (c.suggested && c.listPrice !== c.lastAmount ? c.lastAmount : '');
+        var key = escapeHtml(p.id) + '|' + escapeHtml(i.code);
+        return '<td style="white-space:nowrap' + (c.suggested ? ';background:#FFF7ED' : '') + '"><label class="check" style="margin:0"><input type="checkbox" data-svc-on="' + key + '"' + (on ? ' checked' : '') + (E ? '' : ' disabled') + '></label>' +
+          '<input type="number" min="1" step="any" data-svc-amt="' + key + '" value="' + price + '" placeholder="' + (c.listPrice !== null ? c.listPrice : 'price') + '" style="width:86px' + (on ? '' : ';visibility:hidden') + '"' + (E ? '' : ' disabled') + '>' +
+          (c.suggested ? '<div style="font-size:11px;color:#9A3412">from ' + escapeHtml(r.prevLabel.split(' ').slice(1).join(' ') || 'last term') + ' (' + finMoney(c.lastAmount) + ')</div>' : '') +
+          (c.chargedNow ? '<div class="subtitle" style="font-size:11px">on this bill ' + finMoney(c.chargedNow) + '</div>' : '') + '</td>';
+      }).join('') + '</tr>';
+  }).join('') || '<tr><td colspan="' + (r.items.length + 1) + '" class="subtitle">No active pupils in this class.</td></tr>';
+  finSet('finBody',
+    '<div class="finForm" style="margin-bottom:8px">' + finTermOptions('finSvcTerm', r.session + '|' + r.term) + '<label>Class <select id="finSvcClass">' + classOpts + '</select></label></div>' +
+    (reviewTotal ? '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED"><strong>' + reviewTotal + '</strong> service' + (reviewTotal === 1 ? '' : 's') +
+      ' charged in ' + escapeHtml(r.prevLabel) + ' ' + (reviewTotal === 1 ? 'is' : 'are') + ' not on this term\u2019s bill yet, in ' + review.length + ' class' + (review.length === 1 ? '' : 'es') + ' (marked in the class list). ' +
+      'They show ticked and shaded. Untick any the family has stopped, check the price, then save.</p>' : '') +
+    '<div id="finSvcOut">' + (resultHtml || '') + '</div>' +
+    prices +
+    '<p class="subtitle" style="margin-top:12px">Tick what each family has chosen. The price box is for a price of this pupil\u2019s own (Shuttle, say); leave it blank to use the price list. ' +
+    'A ticked service is charged every term until unticked. Unticking stops it from the next charge.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable" id="finSvcGrid"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    (E ? '<div class="finForm" style="margin-top:8px"><button type="button" data-fin="svc-save">Save changes for ' + escapeHtml(r.className) + '</button><span class="subtitle" id="finSvcCount"></span></div>' : ''));
+  finSvcCount();
+}
+
+function finSvcToggle(box) {
+  var amt = document.querySelector('[data-svc-amt="' + box.getAttribute('data-svc-on').replace(/"/g, '\\"') + '"]');
+  if (amt) amt.style.visibility = box.checked ? '' : 'hidden';
+  finSvcCount();
+}
+function finSvcColumn(code, on) {
+  document.querySelectorAll('[data-svc-on$="|' + code + '"]').forEach(function (b) { if (!b.disabled) { b.checked = on; finSvcToggle(b); } });
+}
+
+/* What differs from what the server has: the changes to send. */
+function finSvcChanges() {
+  var r = FIN.svc, out = [];
+  r.pupils.forEach(function (p) {
+    r.items.forEach(function (i) {
+      var c = p.cells[i.code];
+      if (c.inSchedule) return;
+      var key = p.id + '|' + i.code;
+      var box = document.querySelector('[data-svc-on="' + key.replace(/"/g, '\\"') + '"]');
+      var amt = document.querySelector('[data-svc-amt="' + key.replace(/"/g, '\\"') + '"]');
+      if (!box) return;
+      var on = box.checked, raw = amt ? amt.value.trim() : '';
+      var price = raw === '' || Number(raw) === c.listPrice ? '' : Number(raw);
+      var was = c.own ? c.ownAmount : '';
+      if (on === c.on && (!on || price === was) && !(on && c.suggested)) return;
+      out.push({ studentId: p.id, code: i.code, on: on, price: price, name: p.name, item: i.name, was: c.on, suggested: c.suggested });
+    });
+  });
+  return out;
+}
+function finSvcCount() {
+  var el = $('finSvcCount'); if (!el) return;
+  var n = finSvcChanges().length;
+  el.textContent = n ? n + ' change' + (n === 1 ? '' : 's') + ' not saved' : '';
+}
+
+function finSvcSave() {
+  var ch = finSvcChanges(), r = FIN.svc;
+  if (!ch.length) { finMsg('Nothing has been changed.'); return; }
+  var start = ch.filter(function (c) { return c.on && !c.was; }).length, stop = ch.filter(function (c) { return !c.on; }).length, re = ch.length - start - stop;
+  finAsk('Save for <strong>' + escapeHtml(r.className) + '</strong>: ' + start + ' service' + (start === 1 ? '' : 's') + ' started, ' + stop + ' stopped' + (re ? ', ' + re + ' price change' + (re === 1 ? '' : 's') : '') +
+    '? Pupils already charged for ' + escapeHtml(r.term) + ' have a newly started service added to this term\u2019s bill now. A stopped one stays on this term\u2019s bill unless you reverse it on the pupil\u2019s page.', 'Save', function () {
+    call('finSaveServices', { session: r.session, term: r.term, className: r.className, changes: ch.map(function (c) { return { studentId: c.studentId, code: c.code, on: c.on, price: c.price }; }) }).then(function (x) {
+      finSet('finConfirm', '');
+      if (!x || !x.success) { finMsg((x && x.error) || 'Nothing was saved.'); return; }
+      finMsg('Saved: ' + x.started + ' started, ' + x.stopped + ' stopped' + (x.repriced ? ', ' + x.repriced + ' repriced' : '') + '.', true);
+      FIN.svcToEmail = x.toEmail;
+      var html = '';
+      if (x.chargedNow.length) html += '<p><strong>' + finMoney(x.chargedTotal) + '</strong> added to ' + escapeHtml(x.term) + ' bills: ' + x.chargedNow.map(function (c) { return escapeHtml(c.name) + ' (' + escapeHtml(c.item) + ' ' + finMoney(c.amount) + ')'; }).join(', ') + '.</p>';
+      if (x.laterCharge) html += '<p class="subtitle">' + x.laterCharge + ' will be charged when ' + escapeHtml(x.term) + ' is charged for those pupils.</p>';
+      if (x.stillCharged.length) html += '<p style="color:#BE123C">Still on this term\u2019s bill: ' + x.stillCharged.map(function (c) { return escapeHtml(c.name) + ' (' + escapeHtml(c.item) + ' ' + finMoney(c.amount) + ')'; }).join(', ') +
+        '. If they did not use it this term, open the pupil and reverse that charge.</p>';
+      if (x.toEmail.length) html += '<div style="border-left:4px solid #004AAD;padding:6px 10px;margin:8px 0"><p style="margin:0 0 6px 0"><strong>' + x.toEmail.length + '</strong> famil' + (x.toEmail.length === 1 ? 'y has' : 'ies have') +
+        ' an invoice for ' + escapeHtml(x.term) + ' that is now out of date. Their online link already shows the new amount; the attached PDF does not.</p>' +
+        '<button type="button" data-fin="svc-email">Email updated invoices to ' + x.toEmail.length + ' famil' + (x.toEmail.length === 1 ? 'y' : 'ies') + '</button><div id="finSvcSend"></div></div>';
+      var keep = html;
+      call('finGetServices', { session: r.session, term: r.term, className: r.className }).then(function (g) { if (g && g.success) { FIN.svc = g; finRenderServices(keep); } });
+    }).catch(finFail);
+  });
+}
+
+function finSvcSavePrices() {
+  var r = FIN.svc, list = [];
+  document.querySelectorAll('[data-svc-price]').forEach(function (inp) {
+    var code = inp.getAttribute('data-svc-price'), sec = inp.getAttribute('data-section'), p = r.prices[sec][code];
+    var was = p && !p.from ? String(p.amount) : '';
+    if (inp.value.trim() !== was) list.push({ section: sec, code: code, amount: inp.value.trim() });
+  });
+  if (!list.length) { finMsg('No price has been changed.'); return; }
+  call('finSaveServicePrices', { session: r.session, term: r.term, prices: list }).then(function (x) {
+    if (!x || !x.success) { finMsg((x && x.error) || 'Prices not saved.'); return; }
+    finMsg(x.changed + ' price' + (x.changed === 1 ? '' : 's') + ' saved. They apply to charges made from now on, not to bills already charged.', true);
+    finLoadServices(r.className);
+  }).catch(finFail);
+}
+
+/* Sends updated invoices to the families from the last save, in batches. */
+function finSvcEmail() {
+  var ids = FIN.svcToEmail || [], r = FIN.svc;
+  if (!ids.length) return;
+  var params = { session: r.session, term: r.term, className: '', payBy: '', skipNilDue: false, onlyFailed: false, changedOnly: true, studentIds: ids };
+  finSet('finSvcSend', '<p class="subtitle">Checking...</p>');
+  call('finSendInvoices', Object.assign({ preview: true }, params)).then(function (p) {
+    if (!p || !p.success) { finSet('finSvcSend', '<p class="error">' + escapeHtml((p && p.error) || 'Could not check.') + '</p>'); return; }
+    if (!p.toSend) { finSet('finSvcSend', '<p class="subtitle">Nothing to send: ' + (p.noEmail.length ? p.noEmail.length + ' with no parent email (print theirs from Invoices).' : 'those invoices are already up to date.') + '</p>'); return; }
+    var runId = 'R' + Date.now(), sent = 0, failed = 0;
+    FIN.sending = true;
+    var step = function () {
+      call('finSendInvoices', Object.assign({ preview: false, runId: runId }, params)).then(function (x) {
+        if (!x || !x.success) { FIN.sending = false; finSet('finSvcSend', '<p class="error">' + escapeHtml((x && x.error) || 'Sending stopped.') + '</p>'); return; }
+        sent += x.sent; failed += x.failed;
+        if (!x.done) { finSet('finSvcSend', '<p><strong>Sending... ' + (sent + failed) + ' of ' + p.toSend + '</strong></p>'); step(); return; }
+        FIN.sending = false; FIN.svcToEmail = [];
+        finSet('finSvcSend', '<p class="success">' + sent + ' updated invoice' + (sent === 1 ? '' : 's') + ' sent' + (failed ? ', ' + failed + ' failed (see Invoices)' : '') +
+          (p.noEmail.length ? '. ' + p.noEmail.length + ' with no parent email: print theirs from Invoices' : '') + '.</p>');
+      }).catch(function () { FIN.sending = false; finSet('finSvcSend', '<p class="error">The connection dropped. Press the button again: nobody already sent is sent twice.</p>'); });
+    };
+    finSet('finSvcSend', '<p><strong>Sending... 0 of ' + p.toSend + '</strong></p>');
+    step();
+  }).catch(function () { finSet('finSvcSend', '<p class="error">Could not reach the server.</p>'); });
+}
+
 window.initFeesTab = initFeesTab;
