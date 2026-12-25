@@ -123,30 +123,30 @@ function finRenderOverview() {
   var card = function (label, val, cls) {
     return '<div class="statCard"><span class="statLabel">' + label + '</span><span class="statValue ' + (cls || '') + '">' + val + '</span></div>';
   };
-  var rows = o.classes.map(function (c) {
+  /* Every figure in the tables is for the term picked above. */
+  var line = function (c) {
     return '<tr><td>' + escapeHtml(c.name) + '</td><td>' + c.students + '</td><td>' + finMoney(c.termCharged) + '</td><td>' + finMoney(c.termPaid) +
-      '</td><td>' + finMoney(c.outstanding) + '</td><td>' + c.owing + '</td></tr>';
-  }).join('');
-  var secs = o.sections.map(function (c) {
-    return '<tr><td>' + escapeHtml(c.name) + '</td><td>' + c.students + '</td><td>' + finMoney(c.termCharged) + '</td><td>' + finMoney(c.termPaid) +
-      '</td><td>' + finMoney(c.outstanding) + '</td><td>' + c.owing + '</td></tr>';
-  }).join('');
+      '</td><td>' + finMoney(c.termOutstanding) + '</td><td>' + finPct(c.termPaid, c.termCharged) + '</td><td>' + (c.termOwing || 0) + '</td></tr>';
+  };
+  var rows = o.classes.map(line).join('');
+  var secs = o.sections.map(line).join('');
   var recent = o.recentPayments.length ? o.recentPayments.map(function (p) {
     return '<tr><td>' + escapeHtml(p.date) + '</td><td>' + escapeHtml(p.studentId) + '</td><td>' + finMoney(p.amount) + '</td><td>' + escapeHtml(p.method) +
       '</td><td>' + escapeHtml(p.receiptNo) + '</td></tr>';
   }).join('') : '<tr><td colspan="5" class="subtitle">No payments recorded here yet.</td></tr>';
-  var th = '<th>Students</th><th>Charged (net)</th><th>Collected</th><th>Outstanding (all terms)</th><th>Owing</th>';
+  var th = '<th>Students</th><th>Charged (net)</th><th>Collected</th><th>Outstanding</th><th>Collection rate</th><th>Owing</th>';
   finSet('finBody',
     '<div style="margin-bottom:8px">' + finTermPicker() + '</div>' +
     '<div class="statGrid">' +
     card('Charged this term (after discounts)', finMoney(t.termCharged)) + card('Collected this term', finMoney(t.termPaid), 'good') +
     card('Outstanding this term', finMoney(t.termOutstanding), 'bad') + card('Collection rate', finPct(t.termPaid, t.termCharged)) +
-    card('Outstanding, all terms', finMoney(t.outstanding), 'bad') + card('Students owing', t.owing + ' of ' + t.students) + '</div>' +
-    '<h3>By section</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Section</th>' + th + '</tr></thead><tbody>' + secs + '</tbody></table></div>' +
-    '<h3>By class</h3><button type="button" data-fin="dl-classes">Download CSV</button>' +
+    card('Students owing this term', (t.termOwing || 0) + ' of ' + t.students) +
+    card('Still owed from earlier terms', finMoney(t.earlier || 0) + '<span class="subtitle" style="display:block;font-size:13px;font-weight:normal">' + (t.earlierOwing || 0) + ' pupil' + (t.earlierOwing === 1 ? '' : 's') + '</span>', t.earlier > 0 ? 'bad' : '') + '</div>' +
+    '<h3>By section — ' + escapeHtml(o.session + ', ' + o.term) + '</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Section</th>' + th + '</tr></thead><tbody>' + secs + '</tbody></table></div>' +
+    '<h3>By class — ' + escapeHtml(o.session + ', ' + o.term) + '</h3><button type="button" data-fin="dl-classes">Download CSV</button>' +
     '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Class</th>' + th + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<h3>Latest payments</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Student ID</th><th>Amount</th><th>Method</th><th>Receipt</th></tr></thead><tbody>' + recent + '</tbody></table></div>' +
-    '<p class="subtitle">"Outstanding" includes balances brought forward from earlier terms. Payments recorded when fees were first imported are not listed as recent payments.</p>');
+    '<p class="subtitle">All figures are for the term picked above: charges, discounts and payments recorded against that term. "Still owed from earlier terms" counts only terms before it, never later ones. Payments recorded when fees were first imported are not listed as recent payments.</p>');
 }
 
 /* ---------- students ---------- */
@@ -1065,8 +1065,8 @@ function finOnClick(e) {
     case 'rev-charge': finAskReason('Reverse this charge?', 'Reverse charge', function (reason) {
       call('finReverseCharge', { lineId: id, reason: reason }).then(function (r) { finDone(r, 'Charge reversed.', sid); }).catch(finFail); }); break;
     case 'resend': b.disabled = true; call('finResendReceipt', { paymentId: id }).then(function (r) { finDone(r, 'Receipt sent again.', sid); }).catch(finFail); break;
-    case 'dl-classes': finDownloadCsv('fees_by_class_' + FIN.session.replace('/', '-') + '_' + FIN.term.replace(' ', ''), ['Class', 'Students', 'Charged net this term', 'Collected this term', 'Outstanding all terms', 'Students owing'],
-      FIN.overview.classes.map(function (c) { return [c.name, c.students, c.termCharged, c.termPaid, c.outstanding, c.owing]; })); break;
+    case 'dl-classes': finDownloadCsv('fees_by_class_' + FIN.session.replace('/', '-') + '_' + FIN.term.replace(' ', ''), ['Class', 'Students', 'Charged net this term', 'Collected this term', 'Outstanding this term', 'Students owing this term', 'Still owed from earlier terms'],
+      FIN.overview.classes.map(function (c) { return [c.name, c.students, c.termCharged, c.termPaid, c.termOutstanding, c.termOwing, c.earlier]; })); break;
     case 'dl-students': finDownloadCsv('fees_students', ['Student ID', 'Name', 'Class', 'Status', 'Charged', 'Discounts', 'Paid', 'Balance', 'Parent email on file'],
       finFilteredStudents().map(function (s) { return [s.id, s.name, s.className, s.status, s.charged, s.discounts, s.paid, s.balance, s.hasEmail ? 'Yes' : 'No']; })); break;
     case 'dl-report': finDownloadCsv('fees_payments_' + FIN.report.from + '_to_' + FIN.report.to, ['Date', 'Receipt', 'Student ID', 'Name', 'Class', 'Section', 'Amount', 'Method', 'Reference', 'Recorded by'],
