@@ -251,7 +251,7 @@ function finRenderLedger() {
     '<label>Date<input id="finPayDate" type="date" value="' + finTodayStr() + '" max="' + finTodayStr() + '"></label>' +
     '<label>Method<select id="finPayMethod">' + methods + '</select></label>' +
     '<label>Reference / teller no.<input id="finPayRef" type="text" maxlength="80"></label>' +
-    '<label>Paid into<select id="finPayAccount"><option value="">Choose…</option>' + Object.keys(r.accountLabels || {}).map(function (k) { return '<option value="' + escapeHtml(k) + '">' + escapeHtml(r.accountLabels[k]) + '</option>'; }).join('') + '</select></label></div>' +
+    '<label>Paid into<select id="finPayAccount"><option value="">Choose…</option>' + (r.payAccounts || []).map(function (k) { return '<option value="' + escapeHtml(k) + '">' + escapeHtml(r.accountLabels[k] || k) + '</option>'; }).join('') + '</select></label></div>' +
     '<div id="finPaySplit">' + finSplitBoxHtml('pay', r.items, r.bf, null) + '</div>' +
     '<div class="finForm"><button type="button" data-fin="pay-review">Review payment</button></div>' +
     '<h3>Apply a discount</h3><div class="finForm">' +
@@ -399,7 +399,8 @@ function finOpenResplit(payId) {
     var labels = FIN.ledger.accountLabels;
     finSet('finLedgerOut', '<div style="border:2px solid #004AAD;border-radius:8px;padding:10px 12px;margin:10px 0">' +
       '<h3 style="margin-top:0">' + (p.needsSplit ? 'Split' : 'Change the split of') + ' payment ' + escapeHtml(p.receiptNo || p.id) + ': ' + finMoney(p.amount) + ' on ' + escapeHtml(p.date) + '</h3>' +
-      '<div class="finForm"><label>Paid into<select id="finResplitAccount"><option value="">Choose…</option>' + Object.keys(labels).map(function (k) { return '<option value="' + escapeHtml(k) + '"' + (k === r.paymentAccount ? ' selected' : '') + '>' + escapeHtml(labels[k]) + '</option>'; }).join('') + '</select></label>' +
+      '<div class="finForm"><label>Paid into<select id="finResplitAccount"><option value="">Choose…</option>' + (FIN.ledger.payAccounts || []).map(function (k) { return '<option value="' + escapeHtml(k) + '"' + (k === r.paymentAccount ? ' selected' : '') + '>' + escapeHtml(labels[k] || k) + '</option>'; }).join('') + '</select></label>' +
+      (r.paymentAccount === 'School' ? '<p class="subtitle" style="flex-basis:100%">This payment was recorded as "school main account" before the banks were separated: choose the bank.</p>' : '') +
       (p.needsSplit ? '' : '<label style="flex:1 1 260px">Reason for the change<input id="finResplitReason" type="text" maxlength="200" style="width:100%" placeholder="e.g. use the credit for Term 3 fees"></label>') + '</div>' +
       finSplitBoxHtml('resplit', r.items, r.bf, r.current) +
       '<div class="finForm"><button type="button" data-fin="split-save">Save split</button><button type="button" class="linkBtn" data-fin="split-cancel">Cancel</button></div></div>');
@@ -752,7 +753,7 @@ function finLoadSplitReport() {
     if (k === 'items') finRenderItemsReport(); else if (k === 'accounts') finRenderAccountsReport(); else finRenderCreditsReport();
   }).catch(function () { finSet('finReportOut', ''); finMsg('Could not reach the server.'); });
 }
-function finAcctLabel(code) { var a = (FIN.sr.accounts || []).filter(function (x) { return x.code === code; })[0]; return a ? a.label : code; }
+function finAcctLabel(code) { return (FIN.sr.labels || {})[code] || code; }
 function finSrPupils() {
   var f = FIN.srF;
   return FIN.sr.pupils.filter(function (p) { return p.status === 'Active' && (!f.section || p.section === f.section) && (!f.className || p.className === f.className); });
@@ -804,19 +805,23 @@ function finRenderItemsReport() {
 
 function finRenderAccountsReport() {
   var r = FIN.sr, rg = FIN.srRange || { from: r.from || '', to: r.to || '' }, E = r.canEdit;
-  var accs = r.accounts;
-  var recv = accs.map(function (a) { return '<div class="statCard"><span class="statLabel">Paid into the ' + escapeHtml(a.label) + '</span><span class="statValue">' + finMoney(r.received[a.code] || 0) + '</span></div>'; }).join('');
+  var accs = r.accounts, pays = r.payAccounts.slice();
+  /* Payments recorded as "school main account" before the banks were separated. */
+  if (r.received.School) pays.splice(3, 0, { code: 'School', label: 'School main account (bank not stated)' });
+  var grp = function (c) { return /^School/.test(c) ? 'School' : c; };
+  var recv = pays.map(function (a) { return '<div class="statCard"><span class="statLabel">Paid into ' + escapeHtml(a.label) + '</span><span class="statValue">' + finMoney(r.received[a.code] || 0) + '</span></div>'; }).join('') +
+    '<div class="statCard"><span class="statLabel">All three school accounts</span><span class="statValue">' + finMoney(r.received['group:School'] || 0) + '</span></div>';
   var mx = '<table class="finTable"><thead><tr><th>Paid into ↓ / belongs to →</th>' + accs.map(function (a) { return '<th>' + escapeHtml(a.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-    accs.map(function (a) {
+    pays.map(function (a) {
       return '<tr><td><strong>' + escapeHtml(a.label) + '</strong></td>' + accs.map(function (b) {
         var v = (r.matrix[a.code] || {})[b.code] || 0;
-        return '<td' + (a.code !== b.code && v ? ' style="background:#fff7ed"' : '') + '>' + (v ? finMoney(v) : '—') + '</td>';
+        return '<td' + (grp(a.code) !== b.code && v ? ' style="background:#fff7ed"' : '') + '>' + (v ? finMoney(v) : '—') + '</td>';
       }).join('') + '</tr>';
     }).join('') + '</tbody></table>';
   var flows = r.flows.filter(function (x) { return x.paidIn || x.passedOn; }).map(function (x) {
     return '<tr><td>' + escapeHtml(finAcctLabel(x.from)) + ' → ' + escapeHtml(finAcctLabel(x.to)) + '</td><td>' + finMoney(x.paidIn) + '</td><td>' + finMoney(x.passedOn) + '</td><td><strong style="color:' + (x.due > 0.005 ? '#BE123C' : '#15803d') + '">' + finMoney(x.due) + '</strong></td></tr>';
   }).join('') || '<tr><td colspan="4" class="subtitle">No money has gone into the wrong account.</td></tr>';
-  var opts = accs.map(function (a) { return '<option value="' + escapeHtml(a.code) + '">' + escapeHtml(a.label) + '</option>'; }).join('');
+  var opts = r.payAccounts.map(function (a) { return '<option value="' + escapeHtml(a.code) + '">' + escapeHtml(a.label) + '</option>'; }).join('');
   var xfers = r.transfers.map(function (t) {
     return '<tr' + (t.status !== 'Valid' ? ' style="color:#888;text-decoration:line-through"' : '') + '><td>' + escapeHtml(t.date) + '</td><td>' + escapeHtml(finAcctLabel(t.from)) + ' → ' + escapeHtml(finAcctLabel(t.to)) + '</td><td>' + finMoney(t.amount) +
       '</td><td>' + escapeHtml(t.reference) + (t.note ? ' — ' + escapeHtml(t.note) : '') + '</td><td>' + escapeHtml(t.by) + '</td><td>' + (E && t.status === 'Valid' ? '<button type="button" class="linkBtn" data-fin="xfer-cancel" data-id="' + escapeHtml(t.id) + '">Cancel</button>' : '') + '</td></tr>';
@@ -844,10 +849,11 @@ function finRenderAccountsReport() {
     '<details style="margin-top:14px"><summary><strong>Which account each fee belongs to</strong></summary><div style="overflow-x:auto"><table class="finTable"><tbody>' + acctRows + '</tbody></table></div>' +
     (E ? '<button type="button" data-fin="acct-save">Save accounts</button><p class="subtitle">Applies to payments split from now on.</p>' : '') + '</details>');
   if ($('finXferTo')) $('finXferTo').value = 'Transport vendor';
+  if ($('finXferFrom')) $('finXferFrom').value = 'School - Access Bank';
 }
 function finXferSave() {
   var from = $('finXferFrom').value, to = $('finXferTo').value, amount = Number($('finXferAmount').value);
-  if (from === to) { finMsg('Choose two different accounts.'); return; }
+  if (from === to || (/^School/.test(from) && /^School/.test(to))) { finMsg('Choose accounts of two different owners: the school, the Cooperative or the transport vendor.'); return; }
   if (!(amount > 0)) { finMsg('Enter the amount passed on.'); return; }
   finAsk('Record <strong>' + finMoney(amount) + '</strong> passed on from the ' + escapeHtml(finAcctLabel(from)) + ' to the ' + escapeHtml(finAcctLabel(to)) + '?', 'Save', function () {
     call('finRecordTransfer', { from: from, to: to, amount: amount, date: $('finXferDate').value, reference: $('finXferRef').value.trim(), note: $('finXferNote').value.trim() }).then(function (r) {
