@@ -23,6 +23,7 @@ function finTodayStr() {
 }
 function finCsvCell(v) {
   var s = String(v === null || v === undefined ? '' : v);
+  if (typeof v === 'number') return s;            // numbers stay numbers, credits (negatives) included
   if (/^[=+\-@]/.test(s)) s = "'" + s;           // stop a name or note being read as a spreadsheet formula
   return '"' + s.replace(/"/g, '""') + '"';
 }
@@ -58,7 +59,7 @@ function initFeesTab() {
 }
 
 function finBuildShell() {
-  var subs = [['overview', 'Overview'], ['students', 'Students'], ['invoices', 'Invoices'], ['services', 'Optional services'], ['awards', 'Scholarships'], ['report', 'Payments report'],
+  var subs = [['overview', 'Overview'], ['students', 'Students'], ['invoices', 'Invoices'], ['services', 'Optional services'], ['awards', 'Scholarships'], ['report', 'Reports'],
     ['schedule', FIN.canEdit ? 'New term' : 'Fee schedule']];
   /* Payroll (payroll.js): Bursar, Head of IT and Head of School only. */
   if (typeof payAllowed === 'function' && payAllowed()) subs.push(['payroll', 'Payroll']);
@@ -385,13 +386,221 @@ function finRangeFor(kind) {
   return { from: from, to: to };
 }
 function finRenderReport() {
+  var kind = FIN.reportKind || 'outstanding';
+  var head = '<div class="finForm" style="margin-bottom:10px"><label>Report <select id="finReportKind">' +
+    '<option value="outstanding"' + (kind === 'outstanding' ? ' selected' : '') + '>Outstanding fees</option>' +
+    '<option value="payments"' + (kind === 'payments' ? ' selected' : '') + '>Payments received</option></select></label></div>';
+  if (kind === 'outstanding') { finSet('finBody', head + '<div id="finReportOut"><p class="subtitle">Loading...</p></div>'); finLoadOutstanding(); return; }
   var rg = FIN.reportRange || finRangeFor('month');
-  finSet('finBody',
+  finSet('finBody', head +
     '<div class="finForm"><label>From<input id="finFrom" type="date" value="' + rg.from + '"></label><label>To<input id="finTo" type="date" value="' + rg.to + '"></label>' +
     '<button type="button" data-fin="range-week">This week</button><button type="button" data-fin="range-month">This month</button><button type="button" data-fin="run-report">Show</button></div>' +
     '<div id="finReportOut"></div>');
   if (FIN.report) finRenderReportOut();
 }
+
+/* ---------- outstanding fees report ---------- */
+
+function finLoadOutstanding() {
+  call('finGetOutstandingReport', { session: FIN.session, term: FIN.term }).then(function (r) {
+    if (!r || !r.success) { finSet('finReportOut', ''); finMsg((r && r.error) || 'Could not load the report.'); return; }
+    FIN.os = r; FIN.session = r.session; FIN.term = r.term;
+    if (r.sessions && r.sessions.length) FIN.sessions = r.sessions;
+    FIN.osF = FIN.osF || { basis: 'term', section: '', className: '', status: 'Active', owingOnly: true, sort: 'class' };
+    finRenderOutstanding();
+  }).catch(function () { finSet('finReportOut', ''); finMsg('Could not reach the server.'); });
+}
+
+var FIN_OS_BASIS = { term: 'This term', earlier: 'Earlier terms', total: 'Total owed to date' };
+
+/* The pupils that pass the filters, and the amount each owes on the chosen basis. */
+function finOsRows() {
+  var f = FIN.osF;
+  return FIN.os.rows.filter(function (r) {
+    if (f.status && r.status !== f.status) return false;
+    if (f.section && r.section !== f.section) return false;
+    if (f.className && r.className !== f.className) return false;
+    if (f.owingOnly && !(r[f.basis] > 0.005)) return false;
+    return true;
+  }).sort(function (a, b) {
+    if (f.sort === 'amount') return b[f.basis] - a[f.basis] || a.name.localeCompare(b.name);
+    return a.className.localeCompare(b.className, undefined, { numeric: true }) || a.name.localeCompare(b.name);
+  });
+}
+
+/* Totals by class or section over every pupil in scope (status and section
+   filters apply; "only pupils who owe" does not, so credits show). */
+function finOsGroups(by) {
+  var f = FIN.osF, g = {};
+  FIN.os.rows.forEach(function (r) {
+    if (f.status && r.status !== f.status) return;
+    if (f.section && r.section !== f.section) return;
+    if (by === 'className' && f.className && r.className !== f.className) return;
+    var k = r[by] || '(none)', x = g[k] || (g[k] = { name: k, section: r.section, pupils: 0, owing: 0, owed: 0, credits: 0, charged: 0, paid: 0 });
+    var v = r[f.basis];
+    x.pupils++; x.charged += r.charged - r.discounts; x.paid += r.paid;
+    if (v > 0.005) { x.owing++; x.owed += v; } else if (v < -0.005) x.credits += -v;
+  });
+  return Object.keys(g).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); }).map(function (k) { return g[k]; });
+}
+
+function finRenderOutstanding() {
+  var r = FIN.os, f = FIN.osF, B = FIN_OS_BASIS[f.basis];
+  var sections = [], classes = [];
+  r.rows.forEach(function (x) {
+    if (sections.indexOf(x.section) === -1) sections.push(x.section);
+    if ((!f.section || x.section === f.section) && classes.indexOf(x.className) === -1) classes.push(x.className);
+  });
+  sections.sort(); classes.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+  var opt = function (v, label, cur) { return '<option value="' + escapeHtml(v) + '"' + (v === cur ? ' selected' : '') + '>' + escapeHtml(label) + '</option>'; };
+  var rows = finOsRows();
+  var owed = rows.reduce(function (n, x) { return n + Math.max(0, x[f.basis]); }, 0);
+  var bySec = finOsGroups('section'), byCls = finOsGroups('className');
+  var credits = byCls.reduce(function (n, x) { return n + x.credits; }, 0);
+  var owingN = byCls.reduce(function (n, x) { return n + x.owing; }, 0);
+  var termCols = f.basis === 'term';
+  var gHead = '<th>Pupils</th><th>Owing</th><th>Owed</th><th>In credit</th>' + (termCols ? '<th>Charged (net)</th><th>Collected</th><th>Collection rate</th>' : '');
+  var gRow = function (x) {
+    return '<tr><td>' + escapeHtml(x.name) + '</td><td>' + x.pupils + '</td><td>' + x.owing + '</td><td><strong>' + finMoney(x.owed) + '</strong></td><td>' + (x.credits ? finMoney(x.credits) : '—') + '</td>' +
+      (termCols ? '<td>' + finMoney(x.charged) + '</td><td>' + finMoney(x.paid) + '</td><td>' + finPct(x.paid, x.charged) + '</td>' : '') + '</tr>';
+  };
+  var pRows = rows.map(function (x) {
+    return '<tr><td>' + escapeHtml(x.name) + '<div class="subtitle" style="font-size:11px">' + escapeHtml(x.id) + '</div></td><td>' + escapeHtml(x.className) + '</td>' +
+      '<td>' + finMoney(x.term) + '</td><td>' + finMoney(x.earlier) + '</td><td><strong>' + finMoney(x.total) + '</strong></td>' +
+      '<td>' + (x.lastPayDate ? escapeHtml(x.lastPayDate) + '<div class="subtitle" style="font-size:11px">' + finMoney(x.lastPayAmount) + '</div>' : '—') + '</td>' +
+      '<td style="font-size:12px">' + escapeHtml(x.invoiceStatus) + '</td>' +
+      '<td style="font-size:12px">' + (x.lastReminder ? escapeHtml(x.lastReminder.slice(0, 10)) + (x.reminders > 1 ? ' (' + x.reminders + ')' : '') : '—') + (x.hasEmail ? '' : '<div style="color:#BE123C">no email</div>') + '</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="subtitle">No pupils match.</td></tr>';
+  var card = function (label, val, cls) { return '<div class="statCard"><span class="statLabel">' + label + '</span><span class="statValue ' + (cls || '') + '">' + val + '</span></div>'; };
+  finSet('finReportOut',
+    '<div class="finForm">' + finTermOptions('finOsTerm', r.session + '|' + r.term) +
+    '<label>Owed for <select id="finOsBasis">' + opt('term', 'This term', f.basis) + opt('earlier', 'Earlier terms', f.basis) + opt('total', 'Total owed to date', f.basis) + '</select></label>' +
+    '<label>Section <select id="finOsSection">' + opt('', 'All sections', f.section) + sections.map(function (x) { return opt(x, x, f.section); }).join('') + '</select></label>' +
+    '<label>Class <select id="finOsClass">' + opt('', 'All classes', f.className) + classes.map(function (x) { return opt(x, x, f.className); }).join('') + '</select></label>' +
+    '<label>Pupils <select id="finOsStatus">' + opt('Active', 'Current pupils', f.status) + opt('Withdrawn', 'Withdrawn / left', f.status) + opt('', 'All', f.status) + '</select></label>' +
+    '<label>Order <select id="finOsSort">' + opt('class', 'Class, then name', f.sort) + opt('amount', 'Largest first', f.sort) + '</select></label>' +
+    '<label class="check"><input type="checkbox" id="finOsOwing"' + (f.owingOnly ? ' checked' : '') + '> Only pupils who owe</label></div>' +
+    '<p class="subtitle">' + escapeHtml(r.session + ', ' + r.term) + ' · owed for: <strong>' + escapeHtml(B) + '</strong>. "Earlier terms" never includes later terms. As at ' + escapeHtml(r.asAt) + '.</p>' +
+    '<div class="statGrid">' + card('Pupils owing', owingN) + card('Amount owed', finMoney(owed), 'bad') + card('In credit (overpaid)', finMoney(credits)) + '</div>' +
+    '<div class="finForm" style="margin:10px 0"><button type="button" data-fin="os-dl-pupils">Download pupils (CSV)</button><button type="button" data-fin="os-dl-classes">Download by class (CSV)</button>' +
+    '<button type="button" data-fin="os-dl-sections">Download by section (CSV)</button><button type="button" data-fin="os-print">Print, one page per class</button>' +
+    (r.canEdit && f.status !== 'Withdrawn' ? '<button type="button" data-fin="os-remind" style="background:#004AAD;color:#fff">Send reminders…</button>' : '') + '</div>' +
+    '<div id="finRemind"></div>' +
+    (f.className ? '' : '<h3>By section</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Section</th>' + gHead + '</tr></thead><tbody>' + bySec.map(gRow).join('') + '</tbody></table></div>' +
+      '<h3>By class</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Class</th>' + gHead + '</tr></thead><tbody>' + byCls.map(gRow).join('') + '</tbody></table></div>') +
+    '<h3>Pupils (' + rows.length + ')</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>This term</th><th>Earlier terms</th><th>Total owed</th><th>Last payment</th><th>' + escapeHtml(r.term) + ' invoice</th><th>Last reminder</th></tr></thead><tbody>' + pRows + '</tbody></table></div>' +
+    '<p class="subtitle">"This term" is what was charged for the term, less discounts and payments recorded against it. A negative figure is a credit.</p>');
+}
+
+function finOsFileName(what) {
+  var f = FIN.osF;
+  return 'outstanding_' + what + '_' + FIN.os.session.replace('/', '-') + '_' + FIN.os.term.replace(' ', '') + '_' + f.basis +
+    (f.section ? '_' + f.section.replace(/\s+/g, '') : '') + (f.className ? '_' + f.className.replace(/\s+/g, '') : '');
+}
+function finOsDownload(what) {
+  var f = FIN.osF, t = FIN.os.term;
+  if (what === 'pupils') {
+    var head = ['Student ID', 'Name', 'Class', 'Section', 'Status', 'Charged ' + t, 'Discounts ' + t, 'Paid ' + t, 'Owed ' + t, 'Owed earlier terms', 'Total owed to date', 'Last payment date', 'Last payment amount', t + ' invoice', 'Invoice status', 'Last reminder', 'Reminders sent'];
+    if (FIN.os.canEdit) head.push('Parent email');
+    finDownloadCsv(finOsFileName('pupils'), head, finOsRows().map(function (x) {
+      var row = [x.id, x.name, x.className, x.section, x.status, x.charged, x.discounts, x.paid, x.term, x.earlier, x.total, x.lastPayDate, x.lastPayAmount || '', x.invoice, x.invoiceStatus, x.lastReminder, x.reminders];
+      if (FIN.os.canEdit) row.push(x.email);
+      return row;
+    }));
+    return;
+  }
+  var by = what === 'classes' ? 'className' : 'section';
+  var g = finOsGroups(by);
+  var tot = g.reduce(function (a, x) { ['pupils', 'owing', 'owed', 'credits', 'charged', 'paid'].forEach(function (k) { a[k] += x[k]; }); return a; }, { pupils: 0, owing: 0, owed: 0, credits: 0, charged: 0, paid: 0 });
+  var line = function (name, x, sec) { return (by === 'className' ? [name, sec] : [name]).concat([x.pupils, x.owing, Math.round(x.owed * 100) / 100, Math.round(x.credits * 100) / 100, x.charged, x.paid]); };
+  finDownloadCsv(finOsFileName(what), (by === 'className' ? ['Class', 'Section'] : ['Section']).concat(['Pupils', 'Pupils owing', 'Owed (' + FIN_OS_BASIS[f.basis] + ')', 'In credit', 'Charged net ' + t, 'Collected ' + t]),
+    g.map(function (x) { return line(x.name, x, x.section); }).concat([line('Total', tot, '')]));
+}
+
+/* A printable page per class: the pupils who owe and how much. */
+function finOsPrint() {
+  var f = FIN.osF, r = FIN.os, rows = finOsRows(), w = finPrintWindow();
+  var byClass = {};
+  rows.forEach(function (x) { (byClass[x.className] || (byClass[x.className] = [])).push(x); });
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var money = function (n) { return '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 }); };
+  var pages = Object.keys(byClass).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); }).map(function (c) {
+    var list = byClass[c], sum = list.reduce(function (n, x) { return n + Math.max(0, x[f.basis]); }, 0);
+    return '<section><h2>' + esc(c) + '</h2><p>Outstanding fees · ' + esc(r.session + ', ' + r.term) + ' · owed for: ' + esc(FIN_OS_BASIS[f.basis]) + ' · as at ' + esc(r.asAt) + '</p>' +
+      '<table><thead><tr><th>#</th><th>Pupil</th><th>This term</th><th>Earlier terms</th><th>Total owed</th><th>Last payment</th></tr></thead><tbody>' +
+      list.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.name) + '</td><td>' + money(x.term) + '</td><td>' + money(x.earlier) + '</td><td><b>' + money(x.total) + '</b></td><td>' + esc(x.lastPayDate || '—') + '</td></tr>'; }).join('') +
+      '</tbody><tfoot><tr><td></td><td>' + list.length + ' pupil' + (list.length === 1 ? '' : 's') + '</td><td colspan="4"><b>Owed: ' + money(sum) + '</b></td></tr></tfoot></table></section>';
+  }).join('') || '<p>No pupils match.</p>';
+  var html = '<!doctype html><html><head><meta charset="utf-8"><title>Outstanding fees</title><style>body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:20px}' +
+    'h2{margin:0 0 2px 0;color:#004AAD}section{page-break-after:always;margin-bottom:24px}section:last-child{page-break-after:auto}table{border-collapse:collapse;width:100%}' +
+    'th,td{border-bottom:1px solid #ccc;padding:5px 6px;text-align:left}th{background:#f1f5f9}tfoot td{border-top:2px solid #111}</style></head><body>' + pages +
+    '<script>window.onload=function(){window.print();};<\/script></body></html>';
+  finPrintInto(w, html, finOsFileName('print'));
+}
+
+/* ---------- payment reminders ---------- */
+
+/* The reminder form, for the pupils now on the list who owe on the chosen basis. */
+function finOsRemindForm() {
+  var f = FIN.osF, r = FIN.os;
+  var ids = finOsRows().filter(function (x) { return x[f.basis] > 0.005 && x.status === 'Active'; }).map(function (x) { return x.id; });
+  if (!ids.length) { finMsg('Nobody on this list owes on that basis.'); return; }
+  FIN.remindIds = ids;
+  var scope = (f.className || f.section || 'the whole school') + ', owed for ' + FIN_OS_BASIS[f.basis].toLowerCase();
+  finSet('finRemind', '<div style="border:1px solid #c7d2fe;border-radius:8px;padding:10px 12px;margin:8px 0;background:#f8faff">' +
+    '<h3 style="margin-top:0">Send payment reminders</h3>' +
+    '<p class="subtitle">To the families of the <strong>' + ids.length + '</strong> pupil' + (ids.length === 1 ? '' : 's') + ' on this list who owe (' + escapeHtml(scope) + '). ' +
+    'Each email shows what is owed for ' + escapeHtml(r.term) + ', what is still owed from earlier terms and the total, with a link to their invoice as it stands today. ' +
+    'Families reminded in the last ' + r.reminderGapDays + ' days are left out.</p>' +
+    (r.noInstructions ? '<p style="color:#BE123C">The payment instructions are blank, so the email will not say how to pay. Add them on the Invoices tab first.</p>' : '') +
+    '<div class="finForm"><label>Pay by (optional)<input type="date" id="finRemPayBy"></label>' +
+    '<label style="flex:1 1 320px">Your message (optional)<textarea id="finRemMsg" rows="2" maxlength="600" style="width:100%" placeholder="e.g. Kindly settle the balance before the mid-term break."></textarea></label></div>' +
+    '<label class="check"><input type="checkbox" id="finRemRecent"> Include families reminded in the last ' + r.reminderGapDays + ' days</label>' +
+    '<div class="finForm" style="margin-top:8px"><button type="button" data-fin="os-remind-check">Check who will get one</button><button type="button" data-fin="os-remind-close">Cancel</button></div>' +
+    '<div id="finRemOut"></div></div>');
+}
+function finOsRemindParams() {
+  return { session: FIN.os.session, term: FIN.os.term, basis: FIN.osF.basis, studentIds: FIN.remindIds,
+    payBy: $('finRemPayBy').value, message: $('finRemMsg').value.trim(), ignoreRecent: $('finRemRecent').checked };
+}
+function finOsRemindCheck() {
+  var params = finOsRemindParams();
+  finSet('finRemOut', '<p class="subtitle">Checking...</p>');
+  call('finSendReminders', Object.assign({ preview: true }, params)).then(function (p) {
+    if (!p || !p.success) { finSet('finRemOut', '<p class="error">' + escapeHtml((p && p.error) || 'Could not check.') + '</p>'); return; }
+    var who = function (l) { return l.map(function (x) { return escapeHtml(x.name) + ' (' + escapeHtml(x.className) + ')'; }).join(', '); };
+    FIN.remindPlan = { params: params, toSend: p.toSend };
+    finSet('finRemOut', '<p><strong>' + p.toSend + '</strong> reminder' + (p.toSend === 1 ? '' : 's') + ' to send, ' + finMoney(p.total) + ' outstanding between them.</p><ul>' +
+      (p.recent.length ? '<li>' + p.recent.length + ' reminded in the last ' + p.gapDays + ' days — left out: ' + who(p.recent) + '</li>' : '') +
+      (p.noEmail.length ? '<li style="color:#BE123C">' + p.noEmail.length + ' with no parent email — contact them another way: ' + who(p.noEmail) + '</li>' : '') +
+      (p.nothing ? '<li>' + p.nothing + ' no longer owe — left out.</li>' : '') + '</ul>' +
+      (p.toSend ? '<button type="button" data-fin="os-remind-send" style="background:#004AAD;color:#fff">Send ' + p.toSend + ' reminder' + (p.toSend === 1 ? '' : 's') + ' now</button>' : ''));
+  }).catch(function () { finSet('finRemOut', '<p class="error">Could not reach the server.</p>'); });
+}
+function finOsRemindSend() {
+  var plan = FIN.remindPlan; if (!plan) return;
+  var runId = 'M' + Date.now(), sent = 0, failed = 0, fails = [];
+  FIN.sending = true;
+  var step = function () {
+    call('finSendReminders', Object.assign({ preview: false, runId: runId }, plan.params)).then(function (x) {
+      if (!x || !x.success) { FIN.sending = false; finSet('finRemOut', '<p class="error">' + escapeHtml((x && x.error) || 'Sending stopped.') + ' Press Check again to carry on: nobody already reminded is sent another.</p>'); return; }
+      sent += x.sent; failed += x.failed; fails = fails.concat(x.failures || []);
+      if (!x.done) { finSet('finRemOut', '<p><strong>Sending... ' + (sent + failed) + ' of ' + plan.toSend + '</strong> Keep this page open.</p>'); step(); return; }
+      FIN.sending = false; FIN.remindPlan = null;
+      finMsg(sent + ' reminder' + (sent === 1 ? '' : 's') + ' sent' + (failed ? ', ' + failed + ' failed' : '') + '.', !failed);
+      var keep = '<p class="success">' + sent + ' reminder' + (sent === 1 ? '' : 's') + ' sent.</p>' +
+        (fails.length ? '<p class="error">Not sent: ' + fails.map(escapeHtml).join('; ') + '</p>' : '');
+      call('finGetOutstandingReport', { session: FIN.os.session, term: FIN.os.term }).then(function (g) {
+        if (g && g.success) { FIN.os = g; finRenderOutstanding(); finSet('finRemind', keep); }
+      });
+    }).catch(function () { FIN.sending = false; finSet('finRemOut', '<p class="error">The connection dropped. Press Check again to carry on: nobody already reminded is sent another.</p>'); });
+  };
+  finSet('finRemOut', '<p><strong>Sending... 0 of ' + plan.toSend + '</strong> Keep this page open.</p>');
+  step();
+}
+
+/* ---------- payments received report ---------- */
+
 function finRunReport() {
   var from = $('finFrom').value, to = $('finTo').value;
   if (!from || !to || from > to) { finMsg('Choose a valid date range.'); return; }
@@ -404,14 +613,17 @@ function finRunReport() {
 }
 function finRenderReportOut() {
   var r = FIN.report;
-  var kv = function (o) { return Object.keys(o).sort().map(function (k) { return '<li>' + escapeHtml(k || 'Unknown') + ': <strong>' + finMoney(o[k]) + '</strong></li>'; }).join(''); };
+  var kv = function (o) { return Object.keys(o).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); }).map(function (k) { return '<li>' + escapeHtml(k || 'Unknown') + ': <strong>' + finMoney(o[k]) + '</strong></li>'; }).join(''); };
+  var byClass = {};
+  r.payments.forEach(function (p) { byClass[p.className] = (byClass[p.className] || 0) + p.amount; });
   var rows = r.payments.map(function (p) {
     return '<tr><td>' + escapeHtml(p.date) + '</td><td>' + escapeHtml(p.name) + '</td><td>' + escapeHtml(p.className) + '</td><td>' + finMoney(p.amount) + '</td><td>' + escapeHtml(p.method) + '</td><td>' + escapeHtml(p.receiptNo) + '</td></tr>';
   }).join('') || '<tr><td colspan="6" class="subtitle">No payments in this period.</td></tr>';
   finSet('finReportOut',
     '<h3>' + escapeHtml(r.from) + ' to ' + escapeHtml(r.to) + ': ' + finMoney(r.total) + ' in ' + r.count + ' payment' + (r.count === 1 ? '' : 's') + '</h3>' +
-    '<button type="button" data-fin="dl-report">Download CSV</button>' +
-    '<div style="display:flex;flex-wrap:wrap;gap:24px"><div><strong>By method</strong><ul>' + kv(r.byMethod) + '</ul></div><div><strong>By section</strong><ul>' + kv(r.bySection) + '</ul></div></div>' +
+    '<div class="finForm"><button type="button" data-fin="dl-report">Download payments (CSV)</button><button type="button" data-fin="dl-report-classes">Download by class (CSV)</button></div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:24px"><div><strong>By method</strong><ul>' + kv(r.byMethod) + '</ul></div><div><strong>By section</strong><ul>' + kv(r.bySection) + '</ul></div>' +
+    '<div><strong>By class</strong><ul>' + kv(byClass) + '</ul></div></div>' +
     '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Student</th><th>Class</th><th>Amount</th><th>Method</th><th>Receipt</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<p class="subtitle">Reversed payments appear with their reversal, so the total is net.</p>');
 }
@@ -1079,6 +1291,18 @@ function finOnClick(e) {
     case 'range-week': FIN.reportRange = finRangeFor('week'); $('finFrom').value = FIN.reportRange.from; $('finTo').value = FIN.reportRange.to; finRunReport(); break;
     case 'range-month': FIN.reportRange = finRangeFor('month'); $('finFrom').value = FIN.reportRange.from; $('finTo').value = FIN.reportRange.to; finRunReport(); break;
     case 'run-report': finRunReport(); break;
+    case 'os-dl-pupils': finOsDownload('pupils'); break;
+    case 'os-dl-classes': finOsDownload('classes'); break;
+    case 'os-dl-sections': finOsDownload('sections'); break;
+    case 'os-print': finOsPrint(); break;
+    case 'os-remind': finOsRemindForm(); break;
+    case 'os-remind-check': finOsRemindCheck(); break;
+    case 'os-remind-send': b.disabled = true; finOsRemindSend(); break;
+    case 'os-remind-close': finSet('finRemind', ''); break;
+    case 'dl-report-classes': var bc = {}, bn = {};
+      FIN.report.payments.forEach(function (p) { bc[p.className] = (bc[p.className] || 0) + p.amount; bn[p.className] = (bn[p.className] || 0) + 1; });
+      finDownloadCsv('fees_payments_by_class_' + FIN.report.from + '_to_' + FIN.report.to, ['Class', 'Payments', 'Amount'],
+        Object.keys(bc).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); }).map(function (k) { return [k, bn[k], Math.round(bc[k] * 100) / 100]; }).concat([['Total', FIN.report.count, FIN.report.total]])); break;
     case 'save-amt': var inp = document.querySelector('[data-fin-amt][data-variant="' + b.getAttribute('data-variant').replace(/"/g, '\\"') + '"][data-code="' + b.getAttribute('data-code') + '"]');
       call('finSaveScheduleAmount', { session: FIN.schedule.session, term: FIN.schedule.term, variant: b.getAttribute('data-variant'), itemCode: b.getAttribute('data-code'), amount: Number(inp.value) })
         .then(function (r) { if (r && r.success) { finMsg('Saved. New invoices will use this amount.', true); finLoadSchedule(); } else finMsg((r && r.error) || 'Not saved.'); }).catch(finFail); break;
@@ -1132,6 +1356,14 @@ function finOnChange(e) {
   else if (t.id === 'finSchedTerm') { var w = t.value.split('|'); FIN.session = w[0]; FIN.term = w[1]; finLoadSchedule(); }
   else if (t.id === 'finInvTermSel') { var q = t.value.split('|'); FIN.session = q[0]; FIN.term = q[1]; finLoadInvoices(); }
   else if (t.id === 'finInvShow') { FIN.invShow = t.value; finRenderInvoices(); }
+  else if (t.id === 'finReportKind') { FIN.reportKind = t.value; finRenderReport(); }
+  else if (t.id === 'finOsTerm') { var ov = t.value.split('|'); FIN.session = ov[0]; FIN.term = ov[1]; finSet('finReportOut', '<p class="subtitle">Loading...</p>'); finLoadOutstanding(); }
+  else if (t.id === 'finOsBasis') { FIN.osF.basis = t.value; finRenderOutstanding(); }
+  else if (t.id === 'finOsSection') { FIN.osF.section = t.value; FIN.osF.className = ''; finRenderOutstanding(); }
+  else if (t.id === 'finOsClass') { FIN.osF.className = t.value; finRenderOutstanding(); }
+  else if (t.id === 'finOsStatus') { FIN.osF.status = t.value; finRenderOutstanding(); }
+  else if (t.id === 'finOsSort') { FIN.osF.sort = t.value; finRenderOutstanding(); }
+  else if (t.id === 'finOsOwing') { FIN.osF.owingOnly = t.checked; finRenderOutstanding(); }
   else if (t.id === 'finSvcTerm') { var sv = t.value.split('|'); FIN.session = sv[0]; FIN.term = sv[1]; finLoadServices(); }
   else if (t.id === 'finSvcClass') {
     if (finSvcChanges().length && !window.confirm('You have changes for ' + FIN.svc.className + ' that are not saved. Leave without saving?')) { t.value = FIN.svc.className; return; }
