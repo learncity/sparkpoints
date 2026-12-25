@@ -230,8 +230,15 @@ function finRenderLedger() {
 
   var pays = r.payments.length ? r.payments.map(function (p) {
     var canRev = E && p.type === 'Payment' && p.status !== 'Reversed';
+    var splitTxt = (p.splits || []).map(function (x) {
+      return escapeHtml(x.code === 'CREDIT' ? 'Credit: ' + x.description : x.description + (x.term ? ' (' + x.term + ')' : '')) + ' ' + finMoney(x.amount);
+    }).join(' · ');
+    var into = p.account ? '<div class="subtitle" style="font-size:12px">Into: ' + escapeHtml((r.accountLabels || {})[p.account] || p.account) + '</div>' : '';
     return '<tr' + (p.status === 'Reversed' || p.type === 'Reversal' ? ' style="color:#888"' : '') + '><td>' + escapeHtml(p.date || (p.type === 'Opening' ? 'opening' : '')) + '</td><td>' + finMoney(p.amount) + '</td><td>' + escapeHtml(p.method) +
-      (p.reference ? ' (' + escapeHtml(p.reference) + ')' : '') + '</td><td>' + escapeHtml(p.receiptNo) + '</td><td>' + escapeHtml(p.status === 'Reversed' ? 'reversed' : p.type === 'Reversal' ? 'reversal: ' + p.reverseReason : p.receiptEmailed) + '</td><td>' +
+      (p.reference ? ' (' + escapeHtml(p.reference) + ')' : '') + into + '</td><td>' + escapeHtml(p.receiptNo) + '</td><td>' + escapeHtml(p.status === 'Reversed' ? 'reversed' : p.type === 'Reversal' ? 'reversal: ' + p.reverseReason : p.receiptEmailed) +
+      (splitTxt ? '<div style="font-size:12px;color:#334155">For: ' + splitTxt + '</div>' : p.needsSplit ? '<div style="font-size:12px;color:#BE123C">Not split yet</div>' : '') + '</td><td>' +
+      (E && p.needsSplit ? '<button type="button" data-fin="split-pay" data-id="' + escapeHtml(p.id) + '" style="background:#004AAD;color:#fff">Split</button> ' : '') +
+      (E && !p.needsSplit && (p.splits || []).length && p.status !== 'Reversed' ? '<button type="button" class="linkBtn" data-fin="split-pay" data-id="' + escapeHtml(p.id) + '">Change split</button> ' : '') +
       (canRev ? '<button type="button" class="linkBtn" data-fin="rev-pay" data-id="' + escapeHtml(p.id) + '">Reverse</button> ' : '') +
       (E && p.type === 'Payment' && p.status !== 'Reversed' ? '<button type="button" class="linkBtn" data-fin="resend" data-id="' + escapeHtml(p.id) + '">Resend receipt</button>' : '') + '</td></tr>';
   }).join('') : '<tr><td colspan="6" class="subtitle">No payments yet.</td></tr>';
@@ -244,7 +251,9 @@ function finRenderLedger() {
     '<label>Date<input id="finPayDate" type="date" value="' + finTodayStr() + '" max="' + finTodayStr() + '"></label>' +
     '<label>Method<select id="finPayMethod">' + methods + '</select></label>' +
     '<label>Reference / teller no.<input id="finPayRef" type="text" maxlength="80"></label>' +
-    '<button type="button" data-fin="pay-review">Review payment</button></div>' +
+    '<label>Paid into<select id="finPayAccount"><option value="">Choose…</option>' + Object.keys(r.accountLabels || {}).map(function (k) { return '<option value="' + escapeHtml(k) + '">' + escapeHtml(r.accountLabels[k]) + '</option>'; }).join('') + '</select></label></div>' +
+    '<div id="finPaySplit">' + finSplitBoxHtml('pay', r.items, r.bf, null) + '</div>' +
+    '<div class="finForm"><button type="button" data-fin="pay-review">Review payment</button></div>' +
     '<h3>Apply a discount</h3><div class="finForm">' +
     '<label>Amount (₦)<input id="finDiscAmount" type="number" min="1" step="any" inputmode="decimal"></label>' +
     '<label>Reason<select id="finDiscReason">' + reasons + '</select></label>' +
@@ -284,8 +293,129 @@ function finRenderLedger() {
     '<div id="finLedgerOut"></div>' +
     '<h3>Charges by term</h3>' + termHtml +
     '<h3>Discounts</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Term</th><th>Amount</th><th>Reason</th><th>Approved by</th><th></th></tr></thead><tbody>' + disc + '</tbody></table></div>' +
+    finLedgerItemsHtml(r) +
     '<h3>Payments</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Receipt</th><th>Status</th><th></th></tr></thead><tbody>' + pays + '</tbody></table></div>' +
     finLedgerAwardsHtml(r) + forms);
+}
+
+/* ---------- what a payment is for (from Term 2 2026/2027) ---------- */
+
+function finItemLabel(b) { return escapeHtml(b.name) + ' <span class="subtitle">(' + escapeHtml(b.term) + ')</span>'; }
+
+/* Inputs, one per item still owing, oldest term first. id: 'pay' or 'resplit'. */
+function finSplitBoxHtml(id, items, bf, current) {
+  var cur = {};
+  (current || []).forEach(function (x) { var k = x.code === 'BF' ? 'BF' : x.code === 'CREDIT' ? 'CREDIT' : x.session + '|' + x.term + '|' + x.code; cur[k] = (cur[k] || 0) + x.amount; });
+  var rows = [];
+  if (bf && bf.owed > 0.005) rows.push({ key: 'BF', label: escapeHtml(bf.label) + ' <span class="subtitle">(not split by item)</span>', owed: bf.owed, account: 'School' });
+  (items || []).forEach(function (b) { if (b.owed > 0.005) rows.push({ key: b.key, label: finItemLabel(b), owed: b.owed, account: b.account }); });
+  var labels = (FIN.ledger && FIN.ledger.accountLabels) || {};
+  var body = rows.map(function (x) {
+    return '<tr><td>' + x.label + '</td><td style="font-size:12px">' + escapeHtml(labels[x.account] || x.account) + '</td><td style="text-align:right">' + finMoney(x.owed) + '</td>' +
+      '<td><input type="number" min="0" step="any" data-split="' + id + '" data-key="' + escapeHtml(x.key) + '" data-owed="' + x.owed + '" value="' + (cur[x.key] || '') + '" style="width:110px"></td></tr>';
+  }).join('') || '<tr><td colspan="4" class="subtitle">Nothing is owing. The whole payment will be a credit.</td></tr>';
+  var purposes = ['Next term school fees', 'Transport', 'Extra lessons', 'Other'];
+  var curCredit = (current || []).filter(function (x) { return x.code === 'CREDIT'; })[0];
+  var curPurpose = curCredit ? curCredit.description.split(' — ')[0] : '';
+  return '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin:6px 0">' +
+    '<strong>What is it for?</strong> <button type="button" class="linkBtn" data-fin="split-fill" data-box="' + id + '">Fill in order</button> ' +
+    '<button type="button" class="linkBtn" data-fin="split-clear" data-box="' + id + '">Clear</button>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Fee</th><th>Belongs to</th><th>Owing</th><th>From this payment</th></tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '<p id="finSplitLeft_' + id + '" class="subtitle" style="margin:6px 0"></p>' +
+    '<div id="finSplitCredit_' + id + '" class="finForm" style="display:none"><label>The extra is for<select data-credit-purpose="' + id + '"><option value="">Choose…</option>' +
+    purposes.map(function (x) { return '<option' + (x === curPurpose ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+    '<label>Note<input type="text" maxlength="200" data-credit-note="' + id + '" value="' + escapeHtml(curCredit && curCredit.description.indexOf(' — ') !== -1 ? curCredit.description.split(' — ').slice(1).join(' — ') : '') + '"></label></div></div>';
+}
+function finSplitAmount(id) {
+  var a = id === 'pay' ? Number(($('finPayAmount') || {}).value) : Number((FIN.resplit || {}).amount);
+  return a > 0 ? a : 0;
+}
+function finSplitUpdate(id) {
+  var amount = finSplitAmount(id), sum = 0;
+  document.querySelectorAll('[data-split="' + id + '"]').forEach(function (i) { sum += Number(i.value) || 0; });
+  var left = Math.round((amount - sum) * 100) / 100, el = $('finSplitLeft_' + id), cr = $('finSplitCredit_' + id);
+  if (!el) return;
+  el.innerHTML = !amount ? 'Enter the amount first.' : left > 0.005 ? '<strong>' + finMoney(left) + '</strong> not put on a fee: it will be held as a credit. Say what it is for.'
+    : left < -0.005 ? '<span style="color:#BE123C">The split is ' + finMoney(-left) + ' more than the payment.</span>' : '<span style="color:#15803d">The split matches the payment.</span>';
+  if (cr) cr.style.display = left > 0.005 ? '' : 'none';
+}
+function finSplitFill(id) {
+  var left = finSplitAmount(id);
+  document.querySelectorAll('[data-split="' + id + '"]').forEach(function (i) {
+    var owed = Number(i.getAttribute('data-owed')), take = Math.min(owed, left);
+    i.value = take > 0.005 ? Math.round(take * 100) / 100 : '';
+    left -= take > 0 ? take : 0;
+  });
+  finSplitUpdate(id);
+}
+/* { splits, creditPurpose, creditNote, summary } or { error } */
+function finSplitRead(id, amount) {
+  var splits = [], sum = 0, parts = [], err = '';
+  document.querySelectorAll('[data-split="' + id + '"]').forEach(function (i) {
+    var v = Number(i.value) || 0;
+    if (!v) return;
+    if (v < 0) err = 'Amounts cannot be negative.';
+    if (v > Number(i.getAttribute('data-owed')) + 0.005) err = 'One fee has more put on it than is owing. Put the rest on another fee or leave it as a credit.';
+    sum += v; splits.push({ key: i.getAttribute('data-key'), amount: v });
+    var label = i.closest('tr').firstChild.textContent;
+    parts.push(escapeHtml(label) + ' ' + finMoney(v));
+  });
+  if (err) return { error: err };
+  var left = Math.round((amount - sum) * 100) / 100;
+  if (left < -0.005) return { error: 'The split is ' + finMoney(-left) + ' more than the payment.' };
+  var purposeEl = document.querySelector('[data-credit-purpose="' + id + '"]'), noteEl = document.querySelector('[data-credit-note="' + id + '"]');
+  var purpose = left > 0.005 && purposeEl ? purposeEl.value : '', note = left > 0.005 && noteEl ? noteEl.value.trim() : '';
+  if (left > 0.005 && !purpose) return { error: finMoney(left) + ' is more than the fees it is put on. Say what the extra is for.' };
+  if (left > 0.005 && purpose === 'Other' && note.length < 3) return { error: 'Describe what the extra ' + finMoney(left) + ' is for.' };
+  if (left > 0.005) parts.push('credit (' + escapeHtml(purpose + (note ? ' — ' + note : '')) + ') ' + finMoney(left));
+  return { splits: splits, creditPurpose: purpose, creditNote: note, summary: parts.join('; ') };
+}
+
+/* Item by item, from Term 2: what each fee came to, what has been paid, what is owed. */
+function finLedgerItemsHtml(r) {
+  if (!r.items) return '';
+  var labels = r.accountLabels || {};
+  var rows = r.items.map(function (b) {
+    var state = b.owed <= 0.005 ? '<span style="color:#15803d">paid</span>' : b.paid > 0.005 ? 'part paid' : 'not paid';
+    return '<tr><td>' + escapeHtml(b.term) + '</td><td>' + escapeHtml(b.name) + '</td><td style="font-size:12px">' + escapeHtml(labels[b.account] || b.account) + '</td><td>' + finMoney(b.charged - b.discount) +
+      '</td><td>' + finMoney(b.paid) + '</td><td><strong>' + finMoney(b.owed) + '</strong></td><td style="font-size:12px">' + state + '</td></tr>';
+  }).join('');
+  if (Math.abs(r.bf.owed) > 0.005) rows = '<tr><td colspan="2">' + escapeHtml(r.bf.label) + '</td><td style="font-size:12px">' + escapeHtml(labels.School || '') + '</td><td></td><td></td><td><strong>' + finMoney(r.bf.owed) + '</strong></td><td></td></tr>' + rows;
+  var credits = (r.credits || []).map(function (c) { return '<li>' + finMoney(c.amount) + ' — ' + escapeHtml(c.purpose) + ' <span class="subtitle">(' + escapeHtml(c.date) + ', belongs to the ' + escapeHtml(labels[c.account] || c.account) + ')</span></li>'; }).join('');
+  return '<h3>Paid and owed, fee by fee</h3>' +
+    (rows ? '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Term</th><th>Fee</th><th>Belongs to</th><th>Charged (net)</th><th>Paid</th><th>Owed</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="subtitle">Nothing charged from ' + escapeHtml(r.splitFrom) + ' yet.</p>') +
+    (credits ? '<p><strong>Credits held</strong></p><ul>' + credits + '</ul>' : '') +
+    '<p class="subtitle">Tracked fee by fee from ' + escapeHtml(r.splitFrom) + '. Earlier terms show as one balance.</p>';
+}
+
+/* Splitting a payment recorded earlier, or changing a split. */
+function finOpenResplit(payId) {
+  var p = FIN.ledger.payments.filter(function (x) { return x.id === payId; })[0];
+  if (!p) return;
+  finSet('finLedgerOut', '<p class="subtitle">Loading...</p>');
+  call('finGetPaymentSplitter', { studentId: FIN.ledger.student.id, paymentId: payId }).then(function (r) {
+    if (!r || !r.success) { finSet('finLedgerOut', ''); finMsg((r && r.error) || 'Could not load.'); return; }
+    FIN.resplit = { id: payId, amount: p.amount, isChange: !p.needsSplit };
+    var labels = FIN.ledger.accountLabels;
+    finSet('finLedgerOut', '<div style="border:2px solid #004AAD;border-radius:8px;padding:10px 12px;margin:10px 0">' +
+      '<h3 style="margin-top:0">' + (p.needsSplit ? 'Split' : 'Change the split of') + ' payment ' + escapeHtml(p.receiptNo || p.id) + ': ' + finMoney(p.amount) + ' on ' + escapeHtml(p.date) + '</h3>' +
+      '<div class="finForm"><label>Paid into<select id="finResplitAccount"><option value="">Choose…</option>' + Object.keys(labels).map(function (k) { return '<option value="' + escapeHtml(k) + '"' + (k === r.paymentAccount ? ' selected' : '') + '>' + escapeHtml(labels[k]) + '</option>'; }).join('') + '</select></label>' +
+      (p.needsSplit ? '' : '<label style="flex:1 1 260px">Reason for the change<input id="finResplitReason" type="text" maxlength="200" style="width:100%" placeholder="e.g. use the credit for Term 3 fees"></label>') + '</div>' +
+      finSplitBoxHtml('resplit', r.items, r.bf, r.current) +
+      '<div class="finForm"><button type="button" data-fin="split-save">Save split</button><button type="button" class="linkBtn" data-fin="split-cancel">Cancel</button></div></div>');
+    finSplitUpdate('resplit');
+    $('finLedgerOut').scrollIntoView && $('finLedgerOut').scrollIntoView({ block: 'nearest' });
+  }).catch(function () { finSet('finLedgerOut', ''); finMsg('Could not reach the server.'); });
+}
+function finSaveResplit() {
+  var x = FIN.resplit, acc = $('finResplitAccount').value;
+  if (!acc) { finMsg('Choose the account the money was paid into.'); return; }
+  var sp = finSplitRead('resplit', x.amount);
+  if (sp.error) { finMsg(sp.error); return; }
+  var reason = $('finResplitReason') ? $('finResplitReason').value.trim() : '';
+  if (x.isChange && reason.length < 3) { finMsg('Give a reason for the change.'); return; }
+  call('finSplitPayment', { paymentId: x.id, account: acc, splits: sp.splits, creditPurpose: sp.creditPurpose, creditNote: sp.creditNote, reason: reason })
+    .then(function (r) { finDone(r, 'Payment split saved.', FIN.ledger.student.id); }).catch(finFail);
 }
 
 /* ---------- confirm step ---------- */
@@ -308,14 +438,20 @@ function finPayReview() {
   var s = FIN.ledger.student, amount = Number($('finPayAmount').value), date = $('finPayDate').value, method = $('finPayMethod').value, ref = $('finPayRef').value.trim();
   if (!(amount > 0)) { finMsg('Enter the amount received.'); return; }
   if (!date) { finMsg('Choose the payment date.'); return; }
+  if (!$('finPayAccount').value) { finMsg('Choose the account the money was paid into.'); return; }
+  var sp = finSplitRead('pay', amount);
+  if (sp.error) { finMsg(sp.error); return; }
   finMsg('');
   var mail = FIN.ledger.parentEmail ? 'A receipt will be emailed to ' + escapeHtml(FIN.ledger.parentEmail) + '.' : '<strong>No parent email is on file, so no receipt can be emailed.</strong>';
   finAsk('Record <strong>' + finMoney(amount) + '</strong> from <strong>' + escapeHtml(s.name) + '</strong> (' + escapeHtml(s.className) + '), paid ' + escapeHtml(date) + ' by ' + escapeHtml(method) +
-    (ref ? ', ref ' + escapeHtml(ref) : '') + '? Balance after: <strong>' + finMoney(s.balance - amount) + '</strong>. ' + mail, 'Confirm & Save', function () { finSendPayment(false, false); });
+    (ref ? ', ref ' + escapeHtml(ref) : '') + ', into the <strong>' + escapeHtml(FIN.ledger.accountLabels[$('finPayAccount').value]) + '</strong>?<br>For: ' + sp.summary +
+    '<br>Balance after: <strong>' + finMoney(s.balance - amount) + '</strong>. ' + mail, 'Confirm & Save', function () { finSendPayment(false, false); });
 }
 function finSendPayment(force, allowOverpay) {
   var id = FIN.ledger.student.id;
-  call('finRecordPayment', { studentId: id, amount: Number($('finPayAmount').value), date: $('finPayDate').value, method: $('finPayMethod').value, reference: $('finPayRef').value.trim(), force: force, allowOverpay: allowOverpay })
+  var sp = finSplitRead('pay', Number($('finPayAmount').value));
+  call('finRecordPayment', { studentId: id, amount: Number($('finPayAmount').value), date: $('finPayDate').value, method: $('finPayMethod').value, reference: $('finPayRef').value.trim(), force: force, allowOverpay: allowOverpay,
+    account: $('finPayAccount').value, splits: sp.splits, creditPurpose: sp.creditPurpose, creditNote: sp.creditNote })
     .then(function (r) {
       if (r && !r.success && r.duplicate) { finAsk(escapeHtml(r.error), 'Yes, record it again', function () { finSendPayment(true, allowOverpay); }); return; }
       if (r && !r.success && r.overpay) { finAsk(escapeHtml(r.error), 'Record as advance payment', function () { finSendPayment(force, true); }); return; }
@@ -389,8 +525,12 @@ function finRenderReport() {
   var kind = FIN.reportKind || 'outstanding';
   var head = '<div class="finForm" style="margin-bottom:10px"><label>Report <select id="finReportKind">' +
     '<option value="outstanding"' + (kind === 'outstanding' ? ' selected' : '') + '>Outstanding fees</option>' +
+    '<option value="items"' + (kind === 'items' ? ' selected' : '') + '>Paid and owed by fee</option>' +
+    '<option value="accounts"' + (kind === 'accounts' ? ' selected' : '') + '>Money by account</option>' +
+    '<option value="credits"' + (kind === 'credits' ? ' selected' : '') + '>Credits held</option>' +
     '<option value="payments"' + (kind === 'payments' ? ' selected' : '') + '>Payments received</option></select></label></div>';
   if (kind === 'outstanding') { finSet('finBody', head + '<div id="finReportOut"><p class="subtitle">Loading...</p></div>'); finLoadOutstanding(); return; }
+  if (kind === 'items' || kind === 'accounts' || kind === 'credits') { finSet('finBody', head + '<div id="finReportOut"><p class="subtitle">Loading...</p></div>'); finLoadSplitReport(); return; }
   var rg = FIN.reportRange || finRangeFor('month');
   finSet('finBody', head +
     '<div class="finForm"><label>From<input id="finFrom" type="date" value="' + rg.from + '"></label><label>To<input id="finTo" type="date" value="' + rg.to + '"></label>' +
@@ -597,6 +737,171 @@ function finOsRemindSend() {
   };
   finSet('finRemOut', '<p><strong>Sending... 0 of ' + plan.toSend + '</strong> Keep this page open.</p>');
   step();
+}
+
+/* ---------- reports on what was paid for, and where ---------- */
+
+function finLoadSplitReport() {
+  var rg = FIN.srRange || {};
+  call('finGetSplitReport', { session: FIN.session, term: FIN.term, from: rg.from || '', to: rg.to || '' }).then(function (r) {
+    if (!r || !r.success) { finSet('finReportOut', ''); finMsg((r && r.error) || 'Could not load the report.'); return; }
+    FIN.sr = r; FIN.session = r.session; FIN.term = r.term;
+    if (r.sessions && r.sessions.length) FIN.sessions = r.sessions;
+    FIN.srF = FIN.srF || { section: '', className: '', item: '', owingOnly: true };
+    var k = FIN.reportKind;
+    if (k === 'items') finRenderItemsReport(); else if (k === 'accounts') finRenderAccountsReport(); else finRenderCreditsReport();
+  }).catch(function () { finSet('finReportOut', ''); finMsg('Could not reach the server.'); });
+}
+function finAcctLabel(code) { var a = (FIN.sr.accounts || []).filter(function (x) { return x.code === code; })[0]; return a ? a.label : code; }
+function finSrPupils() {
+  var f = FIN.srF;
+  return FIN.sr.pupils.filter(function (p) { return p.status === 'Active' && (!f.section || p.section === f.section) && (!f.className || p.className === f.className); });
+}
+
+function finRenderItemsReport() {
+  var r = FIN.sr, f = FIN.srF;
+  var sections = [], classes = [], items = {};
+  r.pupils.forEach(function (p) {
+    if (sections.indexOf(p.section) === -1) sections.push(p.section);
+    if ((!f.section || p.section === f.section) && classes.indexOf(p.className) === -1) classes.push(p.className);
+  });
+  sections.sort(); classes.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+  var list = finSrPupils();
+  list.forEach(function (p) {
+    p.items.forEach(function (i) {
+      var x = items[i.code] || (items[i.code] = { code: i.code, name: i.name, account: i.account, pupils: 0, charged: 0, paid: 0, owed: 0, owing: 0 });
+      x.pupils++; x.charged += i.charged; x.paid += i.paid; if (i.owed > 0.005) { x.owed += i.owed; x.owing++; }
+    });
+  });
+  var codes = Object.keys(items).sort(function (a, b) { return items[b].charged - items[a].charged; });
+  var opt = function (v, l, cur) { return '<option value="' + escapeHtml(v) + '"' + (v === cur ? ' selected' : '') + '>' + escapeHtml(l) + '</option>'; };
+  var sum = codes.map(function (c) {
+    var x = items[c];
+    return '<tr' + (f.item === c ? ' style="background:#eef2ff"' : '') + '><td><button type="button" class="linkBtn" data-sr-item="' + escapeHtml(c) + '">' + escapeHtml(x.name) + '</button></td><td style="font-size:12px">' + escapeHtml(finAcctLabel(x.account)) + '</td><td>' + x.pupils + '</td><td>' + finMoney(x.charged) +
+      '</td><td>' + finMoney(x.paid) + '</td><td><strong>' + finMoney(x.owed) + '</strong></td><td>' + x.owing + '</td><td>' + finPct(x.paid, x.charged) + '</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="subtitle">Nothing charged for this term yet.</td></tr>';
+  var detail = '';
+  if (f.item && items[f.item]) {
+    var rows = [];
+    list.forEach(function (p) { p.items.forEach(function (i) { if (i.code === f.item && (!f.owingOnly || i.owed > 0.005)) rows.push({ p: p, i: i }); }); });
+    rows.sort(function (a, b) { return a.p.className.localeCompare(b.p.className, undefined, { numeric: true }) || a.p.name.localeCompare(b.p.name); });
+    detail = '<h3>' + escapeHtml(items[f.item].name) + ' — ' + rows.length + ' pupil' + (rows.length === 1 ? '' : 's') + (f.owingOnly ? (rows.length === 1 ? ' owes' : ' owe') + ' for it' : ' charged') + '</h3>' +
+      '<label class="check"><input type="checkbox" id="finSrOwing"' + (f.owingOnly ? ' checked' : '') + '> Only pupils who still owe for it</label>' +
+      '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Charged (net)</th><th>Paid</th><th>Owed</th></tr></thead><tbody>' +
+      (rows.map(function (x) { return '<tr data-fin-student="' + escapeHtml(x.p.id) + '" style="cursor:pointer"><td>' + escapeHtml(x.p.name) + '</td><td>' + escapeHtml(x.p.className) + '</td><td>' + finMoney(x.i.charged) + '</td><td>' + finMoney(x.i.paid) + '</td><td><strong>' + finMoney(x.i.owed) + '</strong></td></tr>'; }).join('') ||
+        '<tr><td colspan="5" class="subtitle">Everyone has paid for it.</td></tr>') + '</tbody></table></div>';
+  }
+  finSet('finReportOut',
+    '<div class="finForm">' + finTermOptions('finSrTerm', r.session + '|' + r.term) +
+    '<label>Section <select id="finSrSection">' + opt('', 'All sections', f.section) + sections.map(function (x) { return opt(x, x, f.section); }).join('') + '</select></label>' +
+    '<label>Class <select id="finSrClass">' + opt('', 'All classes', f.className) + classes.map(function (x) { return opt(x, x, f.className); }).join('') + '</select></label></div>' +
+    '<p class="subtitle">Each fee for ' + escapeHtml(r.session + ', ' + r.term) + ': what was charged after discounts, what payments were put towards it, and what is still owed. Pick a fee to see who has and has not paid for it.' +
+    (r.unsplit.length ? ' <strong style="color:#BE123C">' + r.unsplit.length + ' payment' + (r.unsplit.length === 1 ? ' is' : 's are') + ' not split yet, so ' + (r.unsplit.length === 1 ? 'it is' : 'they are') + ' not counted here</strong> (see Money by account).' : '') + '</p>' +
+    '<div class="finForm" style="margin:8px 0"><button type="button" data-fin="sr-dl-itemsum">Download fee totals (CSV)</button><button type="button" data-fin="sr-dl-items">Download every pupil, fee by fee (CSV)</button></div>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Fee</th><th>Belongs to</th><th>Pupils</th><th>Charged (net)</th><th>Paid</th><th>Owed</th><th>Pupils owing</th><th>Paid %</th></tr></thead><tbody>' + sum + '</tbody></table></div>' + detail);
+  FIN.srItems = items;
+}
+
+function finRenderAccountsReport() {
+  var r = FIN.sr, rg = FIN.srRange || { from: r.from || '', to: r.to || '' }, E = r.canEdit;
+  var accs = r.accounts;
+  var recv = accs.map(function (a) { return '<div class="statCard"><span class="statLabel">Paid into the ' + escapeHtml(a.label) + '</span><span class="statValue">' + finMoney(r.received[a.code] || 0) + '</span></div>'; }).join('');
+  var mx = '<table class="finTable"><thead><tr><th>Paid into ↓ / belongs to →</th>' + accs.map(function (a) { return '<th>' + escapeHtml(a.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    accs.map(function (a) {
+      return '<tr><td><strong>' + escapeHtml(a.label) + '</strong></td>' + accs.map(function (b) {
+        var v = (r.matrix[a.code] || {})[b.code] || 0;
+        return '<td' + (a.code !== b.code && v ? ' style="background:#fff7ed"' : '') + '>' + (v ? finMoney(v) : '—') + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table>';
+  var flows = r.flows.filter(function (x) { return x.paidIn || x.passedOn; }).map(function (x) {
+    return '<tr><td>' + escapeHtml(finAcctLabel(x.from)) + ' → ' + escapeHtml(finAcctLabel(x.to)) + '</td><td>' + finMoney(x.paidIn) + '</td><td>' + finMoney(x.passedOn) + '</td><td><strong style="color:' + (x.due > 0.005 ? '#BE123C' : '#15803d') + '">' + finMoney(x.due) + '</strong></td></tr>';
+  }).join('') || '<tr><td colspan="4" class="subtitle">No money has gone into the wrong account.</td></tr>';
+  var opts = accs.map(function (a) { return '<option value="' + escapeHtml(a.code) + '">' + escapeHtml(a.label) + '</option>'; }).join('');
+  var xfers = r.transfers.map(function (t) {
+    return '<tr' + (t.status !== 'Valid' ? ' style="color:#888;text-decoration:line-through"' : '') + '><td>' + escapeHtml(t.date) + '</td><td>' + escapeHtml(finAcctLabel(t.from)) + ' → ' + escapeHtml(finAcctLabel(t.to)) + '</td><td>' + finMoney(t.amount) +
+      '</td><td>' + escapeHtml(t.reference) + (t.note ? ' — ' + escapeHtml(t.note) : '') + '</td><td>' + escapeHtml(t.by) + '</td><td>' + (E && t.status === 'Valid' ? '<button type="button" class="linkBtn" data-fin="xfer-cancel" data-id="' + escapeHtml(t.id) + '">Cancel</button>' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="subtitle">None recorded.</td></tr>';
+  var unsplit = r.unsplit.map(function (u) { return '<tr data-fin-student="' + escapeHtml(u.studentId) + '" style="cursor:pointer"><td>' + escapeHtml(u.date) + '</td><td>' + escapeHtml(u.name) + '</td><td>' + escapeHtml(u.className) + '</td><td>' + finMoney(u.amount) + '</td><td>' + escapeHtml(u.receiptNo) + '</td></tr>'; }).join('');
+  var acctRows = r.itemAccounts.filter(function (i) { return i.code !== 'OTH'; }).map(function (i) {
+    return '<tr><td>' + escapeHtml(i.name) + '</td><td>' + (E ? '<select data-item-acct="' + escapeHtml(i.code) + '">' + accs.map(function (a) { return '<option value="' + escapeHtml(a.code) + '"' + (a.code === i.account ? ' selected' : '') + '>' + escapeHtml(a.label) + '</option>'; }).join('') + '</select>' : escapeHtml(finAcctLabel(i.account))) + '</td></tr>';
+  }).join('');
+  finSet('finReportOut',
+    '<div class="finForm"><label>From<input id="finSrFrom" type="date" value="' + escapeHtml(rg.from || '') + '"></label><label>To<input id="finSrTo" type="date" value="' + escapeHtml(rg.to || '') + '"></label><button type="button" data-fin="sr-run">Show</button></div>' +
+    '<p class="subtitle">Payments split from ' + escapeHtml(r.splitFrom) + (rg.from || rg.to ? ', dated ' + escapeHtml((rg.from || '…') + ' to ' + (rg.to || '…')) : ', all dates') + '.</p>' +
+    '<div class="statGrid">' + recv + '</div>' +
+    '<h3>Where it went and whose it is</h3><div style="overflow-x:auto">' + mx + '</div>' +
+    '<p class="subtitle">Shaded: money paid into one account that belongs to another.</p>' +
+    '<h3>To pass on</h3><p class="subtitle">All dates. Paid into the wrong account, less what has been passed on.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>From → to</th><th>Paid into the wrong account</th><th>Passed on</th><th>Still to pass on</th></tr></thead><tbody>' + flows + '</tbody></table></div>' +
+    '<button type="button" data-fin="sr-dl-flows">Download (CSV)</button>' +
+    (E ? '<h3>Record money passed on</h3><div class="finForm"><label>From<select id="finXferFrom">' + opts + '</select></label><label>To<select id="finXferTo">' + opts + '</select></label>' +
+      '<label>Amount (₦)<input id="finXferAmount" type="number" min="1" step="any"></label><label>Date<input id="finXferDate" type="date" value="' + finTodayStr() + '" max="' + finTodayStr() + '"></label>' +
+      '<label>Reference<input id="finXferRef" type="text" maxlength="80"></label><label>Note<input id="finXferNote" type="text" maxlength="200"></label>' +
+      '<button type="button" data-fin="xfer-save">Save</button></div>' : '') +
+    '<h3>Money passed on</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>From → to</th><th>Amount</th><th>Reference</th><th>By</th><th></th></tr></thead><tbody>' + xfers + '</tbody></table></div>' +
+    (unsplit ? '<h3 style="color:#BE123C">Payments not split yet (' + r.unsplit.length + ')</h3><p class="subtitle">Recorded from ' + escapeHtml(r.splitFrom) + ' before splitting began. Open each pupil and press Split.</p>' +
+      '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Date</th><th>Pupil</th><th>Class</th><th>Amount</th><th>Receipt</th></tr></thead><tbody>' + unsplit + '</tbody></table></div>' : '') +
+    '<details style="margin-top:14px"><summary><strong>Which account each fee belongs to</strong></summary><div style="overflow-x:auto"><table class="finTable"><tbody>' + acctRows + '</tbody></table></div>' +
+    (E ? '<button type="button" data-fin="acct-save">Save accounts</button><p class="subtitle">Applies to payments split from now on.</p>' : '') + '</details>');
+  if ($('finXferTo')) $('finXferTo').value = 'Transport vendor';
+}
+function finXferSave() {
+  var from = $('finXferFrom').value, to = $('finXferTo').value, amount = Number($('finXferAmount').value);
+  if (from === to) { finMsg('Choose two different accounts.'); return; }
+  if (!(amount > 0)) { finMsg('Enter the amount passed on.'); return; }
+  finAsk('Record <strong>' + finMoney(amount) + '</strong> passed on from the ' + escapeHtml(finAcctLabel(from)) + ' to the ' + escapeHtml(finAcctLabel(to)) + '?', 'Save', function () {
+    call('finRecordTransfer', { from: from, to: to, amount: amount, date: $('finXferDate').value, reference: $('finXferRef').value.trim(), note: $('finXferNote').value.trim() }).then(function (r) {
+      finSet('finConfirm', '');
+      if (r && r.success) { finMsg('Recorded.', true); finLoadSplitReport(); } else finMsg((r && r.error) || 'Not saved.');
+    }).catch(finFail);
+  });
+}
+function finAcctSave() {
+  var map = {};
+  document.querySelectorAll('[data-item-acct]').forEach(function (s) { map[s.getAttribute('data-item-acct')] = s.value; });
+  call('finSaveItemAccounts', { accounts: map }).then(function (r) {
+    if (r && r.success) { finMsg(r.changed ? r.changed + ' fee' + (r.changed === 1 ? '' : 's') + ' moved to another account.' : 'No change.', true); finLoadSplitReport(); } else finMsg((r && r.error) || 'Not saved.');
+  }).catch(finFail);
+}
+
+function finRenderCreditsReport() {
+  var r = FIN.sr, rows = [], byPurpose = {};
+  r.pupils.forEach(function (p) {
+    p.credits.forEach(function (c) {
+      rows.push({ p: p, c: c });
+      var k = c.purpose.split(' — ')[0]; byPurpose[k] = (byPurpose[k] || 0) + c.amount;
+    });
+  });
+  rows.sort(function (a, b) { return a.p.className.localeCompare(b.p.className, undefined, { numeric: true }) || a.p.name.localeCompare(b.p.name); });
+  var total = rows.reduce(function (n, x) { return n + x.c.amount; }, 0);
+  finSet('finReportOut',
+    '<p class="subtitle">Money paid on top of what was owed, with what it is for. A credit is used by changing the split of the payment it came from, on the pupil\u2019s page.</p>' +
+    '<div class="statGrid"><div class="statCard"><span class="statLabel">Credits held</span><span class="statValue">' + finMoney(total) + '</span></div>' +
+    Object.keys(byPurpose).sort().map(function (k) { return '<div class="statCard"><span class="statLabel">' + escapeHtml(k) + '</span><span class="statValue">' + finMoney(byPurpose[k]) + '</span></div>'; }).join('') + '</div>' +
+    '<button type="button" data-fin="sr-dl-credits" style="margin:8px 0">Download (CSV)</button>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Amount</th><th>For</th><th>Belongs to</th><th>Paid</th></tr></thead><tbody>' +
+    (rows.map(function (x) { return '<tr data-fin-student="' + escapeHtml(x.p.id) + '" style="cursor:pointer"><td>' + escapeHtml(x.p.name) + (x.p.status !== 'Active' ? ' <em>(withdrawn)</em>' : '') + '</td><td>' + escapeHtml(x.p.className) + '</td><td>' + finMoney(x.c.amount) + '</td><td>' + escapeHtml(x.c.purpose) + '</td><td style="font-size:12px">' + escapeHtml(finAcctLabel(x.c.account)) + '</td><td>' + escapeHtml(x.c.date) + '</td></tr>'; }).join('') ||
+      '<tr><td colspan="6" class="subtitle">No credits held.</td></tr>') + '</tbody></table></div>');
+}
+
+function finSrDownload(what) {
+  var r = FIN.sr, t = r.session.replace('/', '-') + '_' + r.term.replace(' ', ''), round = function (n) { return Math.round(n * 100) / 100; };
+  if (what === 'items') {
+    var rows = [];
+    finSrPupils().forEach(function (p) { p.items.forEach(function (i) { rows.push([p.id, p.name, p.className, p.section, i.name, finAcctLabel(i.account), round(i.charged), round(i.paid), round(i.owed)]); }); });
+    finDownloadCsv('fees_by_item_pupils_' + t, ['Student ID', 'Name', 'Class', 'Section', 'Fee', 'Belongs to', 'Charged net', 'Paid', 'Owed'], rows);
+  } else if (what === 'itemsum') {
+    var it = FIN.srItems || {};
+    finDownloadCsv('fees_by_item_totals_' + t, ['Fee', 'Belongs to', 'Pupils', 'Charged net', 'Paid', 'Owed', 'Pupils owing'],
+      Object.keys(it).map(function (c) { var x = it[c]; return [x.name, finAcctLabel(x.account), x.pupils, round(x.charged), round(x.paid), round(x.owed), x.owing]; }));
+  } else if (what === 'flows') {
+    finDownloadCsv('money_to_pass_on', ['From', 'To', 'Paid into the wrong account', 'Passed on', 'Still to pass on'],
+      r.flows.map(function (x) { return [finAcctLabel(x.from), finAcctLabel(x.to), x.paidIn, x.passedOn, x.due]; }));
+  } else if (what === 'credits') {
+    var cr = [];
+    r.pupils.forEach(function (p) { p.credits.forEach(function (c) { cr.push([p.id, p.name, p.className, c.amount, c.purpose, finAcctLabel(c.account), c.date, c.paymentId]); }); });
+    finDownloadCsv('credits_held', ['Student ID', 'Name', 'Class', 'Amount', 'For', 'Belongs to', 'Paid on', 'Payment ID'], cr);
+  }
 }
 
 /* ---------- payments received report ---------- */
@@ -1257,6 +1562,8 @@ function finOnClick(e) {
   if (row && !e.target.closest('button')) { finOpenLedger(row.getAttribute('data-fin-student')); return; }
   var sub = e.target.closest && e.target.closest('[data-fin-sub]');
   if (sub) { finShowSub(sub.getAttribute('data-fin-sub')); return; }
+  var sri = e.target.closest && e.target.closest('[data-sr-item]');
+  if (sri) { FIN.srF.item = FIN.srF.item === sri.getAttribute('data-sr-item') ? '' : sri.getAttribute('data-sr-item'); finRenderItemsReport(); return; }
   var b = e.target.closest && e.target.closest('[data-fin]');
   if (!b) return;
   var a = b.getAttribute('data-fin'), id = b.getAttribute('data-id');
@@ -1296,6 +1603,20 @@ function finOnClick(e) {
     case 'os-dl-sections': finOsDownload('sections'); break;
     case 'os-print': finOsPrint(); break;
     case 'os-remind': finOsRemindForm(); break;
+    case 'split-fill': finSplitFill(b.getAttribute('data-box')); break;
+    case 'split-clear': document.querySelectorAll('[data-split="' + b.getAttribute('data-box') + '"]').forEach(function (i) { i.value = ''; }); finSplitUpdate(b.getAttribute('data-box')); break;
+    case 'split-pay': finOpenResplit(id); break;
+    case 'split-save': finSaveResplit(); break;
+    case 'split-cancel': finSet('finLedgerOut', ''); break;
+    case 'xfer-save': finXferSave(); break;
+    case 'xfer-cancel': finAskReason('Cancel this record of money passed on?', 'Cancel it', function (reason) {
+      call('finCancelTransfer', { transferId: id, reason: reason }).then(function (r) { finSet('finConfirm', ''); if (r && r.success) { finMsg('Cancelled.', true); finLoadSplitReport(); } else finMsg((r && r.error) || 'Not cancelled.'); }).catch(finFail); }); break;
+    case 'acct-save': finAcctSave(); break;
+    case 'sr-dl-items': finSrDownload('items'); break;
+    case 'sr-dl-itemsum': finSrDownload('itemsum'); break;
+    case 'sr-dl-flows': finSrDownload('flows'); break;
+    case 'sr-dl-credits': finSrDownload('credits'); break;
+    case 'sr-run': FIN.srRange = { from: $('finSrFrom').value, to: $('finSrTo').value }; finLoadSplitReport(); break;
     case 'os-remind-check': finOsRemindCheck(); break;
     case 'os-remind-send': b.disabled = true; finOsRemindSend(); break;
     case 'os-remind-close': finSet('finRemind', ''); break;
@@ -1357,6 +1678,11 @@ function finOnChange(e) {
   else if (t.id === 'finInvTermSel') { var q = t.value.split('|'); FIN.session = q[0]; FIN.term = q[1]; finLoadInvoices(); }
   else if (t.id === 'finInvShow') { FIN.invShow = t.value; finRenderInvoices(); }
   else if (t.id === 'finReportKind') { FIN.reportKind = t.value; finRenderReport(); }
+  else if (t.id === 'finSrTerm') { var sv2 = t.value.split('|'); FIN.session = sv2[0]; FIN.term = sv2[1]; finSet('finReportOut', '<p class="subtitle">Loading...</p>'); finLoadSplitReport(); }
+  else if (t.id === 'finSrSection') { FIN.srF.section = t.value; FIN.srF.className = ''; finRenderItemsReport(); }
+  else if (t.id === 'finSrClass') { FIN.srF.className = t.value; finRenderItemsReport(); }
+  else if (t.id === 'finSrOwing') { FIN.srF.owingOnly = t.checked; finRenderItemsReport(); }
+  else if (t.getAttribute && t.getAttribute('data-split')) { finSplitUpdate(t.getAttribute('data-split')); }
   else if (t.id === 'finOsTerm') { var ov = t.value.split('|'); FIN.session = ov[0]; FIN.term = ov[1]; finSet('finReportOut', '<p class="subtitle">Loading...</p>'); finLoadOutstanding(); }
   else if (t.id === 'finOsBasis') { FIN.osF.basis = t.value; finRenderOutstanding(); }
   else if (t.id === 'finOsSection') { FIN.osF.section = t.value; FIN.osF.className = ''; finRenderOutstanding(); }
@@ -1379,6 +1705,8 @@ function finOnChange(e) {
 }
 function finOnInput(e) {
   if (e.target.id === 'finSearch') { FIN.filter.query = e.target.value; finRenderStudentRows(); }
+  else if (e.target.getAttribute && e.target.getAttribute('data-split')) finSplitUpdate(e.target.getAttribute('data-split'));
+  else if (e.target.id === 'finPayAmount') finSplitUpdate('pay');
   else if (e.target.getAttribute && e.target.getAttribute('data-svc-amt') !== null) finSvcCount();
 }
 /* Leaving the page mid-send would stop it part-way. It is safe to resume, but
