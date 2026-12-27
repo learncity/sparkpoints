@@ -3,7 +3,9 @@
 
    Admissions: the PA to the Head of School and the Bursar enter a new pupil or
    a change to a pupil's details; the Head of School (any class) or the Head
-   Teacher (Nursery and Primary) approves it or returns it with a reason.
+   Teacher (Nursery and Primary) approves it or returns it with a reason. A
+   parent confirms the details by an emailed link first; only the Head of School
+   can approve without that, with a reason.
    Pupil Profiles: pupils, classes and teachers, read-only. No fees anywhere.
 
    The server decides who may do what (Admissions.gs); this file only hides
@@ -32,7 +34,7 @@ var ADM = {
     '.admTable tr.admClick{cursor:pointer}.admTable tr.admClick:hover td{background:#F8FAFC}' +
     '.admBadge{display:inline-block;padding:1px 9px;border-radius:11px;font-size:12px;font-weight:600;white-space:nowrap}' +
     '.admB-pending{background:#FEF3C7;color:#92400E}.admB-returned{background:#FEE2E2;color:#991B1B}' +
-    '.admB-approved{background:#DCFCE7;color:#166534}.admB-withdrawn{background:#F1F5F9;color:#475569}.admB-working{background:#E0E7FF;color:#3730A3}' +
+    '.admB-parent{background:#DBEAFE;color:#1E40AF}.admB-approved{background:#DCFCE7;color:#166534}.admB-withdrawn{background:#F1F5F9;color:#475569}.admB-working{background:#E0E7FF;color:#3730A3}' +
     '.admCard{border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;margin:0 0 12px;background:#fff}' +
     '.admCard h3{margin:0 0 8px}' +
     '.admKV{display:grid;grid-template-columns:minmax(120px,38%) 1fr;gap:4px 12px;font-size:14px}' +
@@ -63,7 +65,7 @@ function admMsg(id, text, good) {
   el.className = good ? 'success' : 'error';
 }
 function admBadge(status) {
-  var cls = { 'Awaiting approval': 'pending', 'Returned': 'returned', 'Approved': 'approved', 'Withdrawn': 'withdrawn', 'Being approved': 'working' }[status] || 'withdrawn';
+  var cls = { 'Awaiting approval': 'pending', 'Waiting for parent': 'parent', 'Returned': 'returned', 'Approved': 'approved', 'Withdrawn': 'withdrawn', 'Being approved': 'working' }[status] || 'withdrawn';
   return '<span class="admBadge admB-' + cls + '">' + admE(status) + '</span>';
 }
 function admField(key) {
@@ -140,7 +142,7 @@ function admOpenTab(tabId) {
 
 function admShell(noLoad) {
   var b = ADM.boot;
-  var who = b.canSubmit ? 'You enter admissions and changes; the Head of School or Head Teacher approves them.'
+  var who = b.canSubmit ? 'You enter admissions and changes. A parent confirms a new admission, then the Head of School or Head Teacher approves it.'
     : 'You approve admissions and changes' + (b.approveScope === 'all' ? ' for every class.' : ' for ' + b.approveScope + '.');
   $('admissionsTab').innerHTML =
     '<p class="admNote">' + admE(who) + '</p>' +
@@ -170,6 +172,7 @@ function admLoadRequests() {
     ADM.requests = r.requests;
     var waiting = r.requests.filter(function (q) { return ADM.boot.canApprove ? q.canApprove : (q.status === 'Returned'); }).length;
     ADM.boot.waiting = waiting; admBadgeCount();
+    if (ADM.sub !== 'requests') return;   // the form was opened while this was loading: leave it alone
     admRenderRequests();
   }).catch(function () { admSet('admBody', ''); admMsg('admMsg', 'Could not reach the server.'); });
 }
@@ -177,11 +180,11 @@ function admLoadRequests() {
 function admRenderRequests() {
   var f = ADM.filter;
   var list = ADM.requests.filter(function (q) {
-    if (f === 'open') return q.status === 'Awaiting approval' || q.status === 'Returned' || q.status === 'Being approved';
+    if (f === 'open') return q.status === 'Awaiting approval' || q.status === 'Waiting for parent' || q.status === 'Returned' || q.status === 'Being approved';
     if (f === 'mine') return q.canApprove;
     return f === 'all' || q.status === f;
   });
-  var opts = [['open', 'Open'], ['Awaiting approval', 'Awaiting approval'], ['Returned', 'Returned'], ['Approved', 'Approved'], ['Withdrawn', 'Withdrawn'], ['all', 'All']];
+  var opts = [['open', 'Open'], ['Waiting for parent', 'Waiting for parent'], ['Awaiting approval', 'Awaiting approval'], ['Returned', 'Returned'], ['Approved', 'Approved'], ['Withdrawn', 'Withdrawn'], ['all', 'All']];
   if (ADM.boot.canApprove) opts.splice(1, 0, ['mine', 'Waiting for me']);
   var rows = list.map(function (q) {
     var cls = q.type === 'Change' && q.details && q.details.after && q.details.after.className
@@ -223,12 +226,18 @@ function admRenderRequest(id, result) {
       }).join('') + '</tbody></table></div>';
   }
   var actions = '';
-  if (q.canApprove) {
-    actions += '<label for="admDecisionNote">Note (required to return it)</label><textarea id="admDecisionNote" rows="2" maxlength="500"></textarea>' +
-      '<div class="admActions"><button type="button" data-adm-decide="approve">Approve</button>' +
+  if (q.canApprove || q.canOverride || q.canReturn) {
+    var noParent = q.needsReason;
+    if (noParent && !q.canApprove && !q.canOverride) actions += '<p class="admNote">You can approve this once a parent has confirmed the details. The Head of School can approve it sooner, with a reason.</p>';
+    actions += (noParent && (q.canApprove || q.canOverride) ? '<div class="admWarn">No parent has confirmed these details' + (q.parents.length ? ' yet' : ': there is no parent email') + '. To approve it anyway, write the reason below.</div>' : '') +
+      '<label for="admDecisionNote">Note (required to return it' + (noParent && (q.canApprove || q.canOverride) ? ', or to approve without a parent' : '') + ')</label><textarea id="admDecisionNote" rows="2" maxlength="500"></textarea>' +
+      '<div class="admActions">' + (q.canApprove || q.canOverride ? '<button type="button" data-adm-decide="approve">' + (noParent ? 'Approve without a parent' : 'Approve') + '</button>' : '') +
       '<button type="button" class="linkBtn" data-adm-decide="return">Return to ' + admE(q.submittedBy || 'the sender') + '</button></div>';
   } else if (ADM.boot.canApprove && (q.status === 'Awaiting approval')) {
     actions += '<p class="admNote">' + (q.mine ? 'You submitted this, so someone else approves it.' : 'This one is for the Head of School to approve (it includes a Secondary class).') + '</p>';
+  }
+  if (q.canResend) {
+    actions += '<div class="admActions"><button type="button" class="linkBtn" data-adm-resend="' + admE(q.id) + '">Send the parent’s link again</button></div>';
   }
   if (q.canEdit) {
     actions += '<div class="admActions"><button type="button" data-adm-edit="' + admE(q.id) + '">' + (q.status === 'Returned' ? 'Correct and resubmit' : 'Edit') + '</button>' +
@@ -240,9 +249,36 @@ function admRenderRequest(id, result) {
     '<div class="admCard"><h3>' + admE(q.id) + ' · ' + admE(q.type === 'Change' ? 'Change of details' : 'Admission') + ' ' + admBadge(q.status) + '</h3>' +
     '<p class="admNote">' + admE(q.studentName) + ' · ' + admE(q.classes.join(' → ')) + ' · submitted by ' + admE(q.submittedBy) + ', ' + admE(q.submittedAt) + '</p>' +
     (q.status === 'Returned' && q.note ? '<div class="admWarn"><b>Returned by ' + admE(q.decidedBy) + ':</b> ' + admE(q.note) + '</div>' : '') +
-    body + '</div>' +
+    body + '</div>' + admParentsHtml(q) +
     '<div id="admActionArea">' + actions + '</div>' +
     (q.history.length ? '<details><summary>History</summary><ul class="admHist">' + q.history.map(function (h) { return '<li>' + admE(h) + '</li>'; }).join('') + '</ul></details>' : ''));
+}
+
+/* How each parent address stands. */
+function admParentsHtml(q) {
+  if (!q.parents || !q.parents.length || (q.status === 'Withdrawn')) return '';
+  var say = {
+    'confirmed': ['approved', 'Confirmed'], 'asked': ['pending', 'Link sent, no answer yet'], 'link ran out': ['returned', 'Link ran out after 7 days'],
+    'locked': ['returned', 'Locked: wrong phone digits 5 times'], 'says something is wrong': ['returned', 'Says something is wrong'], 'not asked': ['withdrawn', 'Not asked yet']
+  };
+  return '<div class="admCard"><h3>Parent confirmation</h3><dl class="admKV">' + q.parents.map(function (p) {
+    var s = say[p.state] || ['withdrawn', p.state];
+    return '<dt>' + admE(p.email) + '</dt><dd><span class="admBadge admB-' + s[0] + '">' + admE(s[1]) + '</span>' + (p.when ? ' <span class="admNote">' + admE(p.when) + '</span>' : '') +
+      (p.wrong ? '<div>' + admE(p.wrong) + '</div>' : '') + '</dd>';
+  }).join('') + '</dl></div>';
+}
+
+function admResend(id) {
+  var btn = document.querySelector('[data-adm-resend]');
+  if (btn) btn.disabled = true;
+  admMsg('admMsg', 'Sending...', true);
+  call('admResendConfirm', { requestId: id }).then(function (r) {
+    if (!r || !r.success) { if (btn) btn.disabled = false; admMsg('admMsg', (r && r.error) || 'That did not work.'); return; }
+    admMsg('admMsg', '');
+    var html = (r.notified.length ? '<div class="admOk">A new link was sent to ' + admE(r.notified.join(', ')) + '. It works for 7 days.</div>' : '') +
+      (r.notifyFailed.length ? '<div class="admWarn">Not emailed: ' + admE(r.notifyFailed.join('; ')) + '</div>' : '');
+    call('admListRequests').then(function (l) { if (l && l.success) ADM.requests = l.requests; admRenderRequest(id, html); });
+  }).catch(function () { if (btn) btn.disabled = false; admMsg('admMsg', 'Could not reach the server.'); });
 }
 
 function admResultHtml(r) {
@@ -253,6 +289,7 @@ function admResultHtml(r) {
     parts.push('<div class="admOk"><b>Returned</b> with your note.</div>');
   }
   (r.warnings || []).forEach(function (w) { parts.push('<div class="admWarn">' + admE(w) + '</div>'); });
+  if (r.portal && r.portal.length) parts.push('<div class="admCard"><b>Parent portal</b>' + r.portal.map(function (x) { return '<div>' + admE(x) + '</div>'; }).join('') + '</div>');
   if (r.notified && r.notified.length) parts.push('<p class="admNote">Emailed: ' + admE(r.notified.join(', ')) + '</p>');
   if (r.notifyFailed && r.notifyFailed.length) parts.push('<div class="admWarn">Not emailed: ' + admE(r.notifyFailed.join('; ')) + '</div>');
   return parts.join('');
@@ -262,6 +299,7 @@ function admDecide(decision) {
   var q = ADM.current; if (!q) return;
   var note = ($('admDecisionNote') && $('admDecisionNote').value || '').trim();
   if (decision === 'return' && !note) { admMsg('admMsg', 'Write a note saying what needs putting right, then return it.'); return; }
+  if (decision === 'approve' && q.needsReason && note.length < 5) { admMsg('admMsg', 'No parent has confirmed these details. Write the reason for approving without that.'); return; }
   if (decision === 'approve' && !confirm(q.type === 'Admission'
     ? 'Admit ' + q.studentName + ' to ' + q.className + '? A Student ID is given and the class staff, Head of IT, the Bursar and the Governors are emailed.'
     : 'Approve the change to ' + q.studentName + '’s details?')) return;
@@ -316,7 +354,7 @@ function admRenderForm(spec) {
   var title = isAdm ? (spec.requestId ? 'Edit admission ' + spec.requestId : 'New admission')
     : (spec.requestId ? 'Edit change ' + spec.requestId : 'Change details: ' + (spec.pupil ? spec.pupil.name : ''));
   var html = '<div class="admCard"><h3>' + admE(title) + '</h3>' +
-    (isAdm ? '<p class="admNote">Nothing reaches the school roll until the Head of School or Head Teacher approves it.</p>'
+    (isAdm ? '<p class="admNote">When you submit this, each parent email gets a link to check the details. The link asks for the last 4 digits of the phone number, so please make sure it is right. Once a parent confirms, the Head of School or Head Teacher can approve it.</p>'
       : '<p class="admNote">Change only what is wrong; the request lists just the changes. A class move goes to the Bursar too, so fees can follow.' +
         (spec.pupil && spec.pupil.dobOnRecord && !spec.pupil.dob ? ' Date of birth on record: “' + admE(spec.pupil.dobOnRecord) + '” (could not be read).' : '') + '</p>') +
     '<div class="admForm">' +
@@ -336,7 +374,7 @@ function admRenderForm(spec) {
     inp('address', 'textarea', { wide: true, optional: true }) +
     '<div class="admWide"><label for="admF_comment">Note for the approver <span class="admNote">(optional)</span></label><input id="admF_comment" type="text" maxlength="300"></div>' +
     '</div><p id="admFormWarn"></p>' +
-    '<div class="admActions"><button type="button" data-adm-submit="1">Submit for approval</button>' +
+    '<div class="admActions"><button type="button" data-adm-submit="1">Submit</button>' +
     '<button type="button" class="linkBtn" data-adm-cancel="1">Cancel</button></div></div>';
   if (ADM.sub === 'new' || $('admBody')) admSet('admBody', html);
 }
@@ -381,8 +419,9 @@ function admSubmitForm(force) {
     call('admListRequests').then(function (l) {
       if (l && l.success) ADM.requests = l.requests;
       admSwitchToAdmissions();
-      admRenderRequest(r.requestId, '<div class="admOk"><b>' + admE(r.requestId) + ' submitted for approval.</b>' +
-        (r.notified && r.notified.length ? ' Emailed: ' + admE(r.notified.join(', ')) + '.' : '') + '</div>' + warn);
+      admRenderRequest(r.requestId, '<div class="admOk"><b>' + admE(r.requestId) + (r.status === 'Waiting for parent' ? ' submitted. Waiting for a parent to confirm.' : ' submitted for approval.') + '</b>' +
+        (r.askedParents && r.askedParents.length ? ' Link sent to: ' + admE(r.askedParents.join(', ')) + '.' : '') +
+        (r.notified && r.notified.length ? ' Emailed: ' + admE(r.notified.join(', ')) + '.' : '') + '</div>' + (r.notifyFailed && r.notifyFailed.length ? '<div class="admWarn">Not emailed: ' + admE(r.notifyFailed.join('; ')) + '</div>' : '') + warn);
     });
   }).catch(function () {
     if (btn) btn.disabled = false;
@@ -417,7 +456,7 @@ function admEdit(id) {
 }
 
 function admOnClick(e) {
-  var t = e.target.closest('[data-adm-sub],[data-adm-open],[data-adm-back],[data-adm-decide],[data-adm-edit],[data-adm-withdraw],[data-adm-submit],[data-adm-cancel],[data-adm-force]');
+  var t = e.target.closest('[data-adm-sub],[data-adm-open],[data-adm-back],[data-adm-decide],[data-adm-edit],[data-adm-withdraw],[data-adm-submit],[data-adm-cancel],[data-adm-force],[data-adm-resend]');
   if (!t) return;
   if (t.hasAttribute('data-adm-sub')) admGo(t.getAttribute('data-adm-sub'));
   else if (t.hasAttribute('data-adm-open')) { admMsg('admMsg', ''); admRenderRequest(t.getAttribute('data-adm-open')); }
@@ -425,6 +464,7 @@ function admOnClick(e) {
   else if (t.hasAttribute('data-adm-decide')) admDecide(t.getAttribute('data-adm-decide'));
   else if (t.hasAttribute('data-adm-edit')) admEdit(t.getAttribute('data-adm-edit'));
   else if (t.hasAttribute('data-adm-withdraw')) admWithdraw(t.getAttribute('data-adm-withdraw'));
+  else if (t.hasAttribute('data-adm-resend')) admResend(t.getAttribute('data-adm-resend'));
   else if (t.hasAttribute('data-adm-submit')) admSubmitForm(false);
   else if (t.hasAttribute('data-adm-force')) admSubmitForm(true);
   else if (t.hasAttribute('data-adm-cancel')) {

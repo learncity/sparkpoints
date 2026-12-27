@@ -131,6 +131,7 @@ function enterPortal() {
   if (state.role === 'Bursar') {
     document.querySelectorAll('.tabBtn').forEach(function (b) { if (b.getAttribute('data-tab') !== 'feesTab') b.classList.add('hidden'); });
     if (typeof admShowTabs === 'function') admShowTabs();
+    if (typeof parShowTab === 'function') parShowTab();
     switchTab('feesTab');
     return;
   }
@@ -178,6 +179,7 @@ function enterPortal() {
     showUsageTabIfAllowed();
     showFeesTabIfAllowed();
     if (state.role !== PA_ROLE && typeof admShowTabs === 'function') admShowTabs();
+    if (typeof parShowTab === 'function') parShowTab();
     populateBulkClasses();
     populateAttendanceClasses();
     populateIncidentClasses();
@@ -251,6 +253,8 @@ function switchTab(tabId) {
   }
   /* Admissions and Pupil Profiles (admissions.js) reload each time they are opened. */
   if ((tabId === 'admissionsTab' || tabId === 'profilesTab') && typeof admOpenTab === 'function') admOpenTab(tabId);
+  /* Parent Access (parents.js): inviting parents to the parent portal. */
+  if (tabId === 'parentsTab' && typeof parOpenTab === 'function') parOpenTab();
 }
 
 /* Single-entry mode used to show every student across every one of a
