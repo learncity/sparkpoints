@@ -1273,7 +1273,6 @@ function finRenderInvoices() {
   var send = !E ? '' :
     '<h3>Send invoices</h3>' +
     (r.logMissing ? '' : '') +
-    (!r.settings.paymentInstructions ? '<p class="error">No payment instructions are set, so invoices will not tell families how to pay. Set them under <em>Invoice wording</em> below first.</p>' : '') +
     '<div class="finForm"><label>To<select id="finInvClass">' + classOpts + '</select></label>' +
     '<label>Pay by (optional)<input id="finInvPayBy" type="date"></label>' +
     '<label class="check"><input type="checkbox" id="finInvSkipNil" checked> Skip families with nothing to pay</label>' +
@@ -1288,7 +1287,8 @@ function finRenderInvoices() {
 
   var wording = !E ? '' :
     '<details><summary><strong>Invoice wording</strong></summary>' +
-    '<label style="display:block;margin-top:8px">How to pay (also printed on receipts when something is still owed)<textarea id="finSetInstr" rows="3" style="width:100%" maxlength="800">' + escapeHtml(r.settings.paymentInstructions) + '</textarea></label>' +
+    '<p class="subtitle" style="margin-top:8px">The bank accounts, the no-cash rule, the POS and where to send proof of payment are printed on every invoice, reminder and receipt (when something is still owed) by the system, by school: Access Bank and First Bank for Learn City Model Schools, Wema Bank for Learn City Academy, Fidelity Bank (Cooperative) for extra lessons, ballet and karate.</p>' +
+    '<label style="display:block;margin-top:8px">Extra note under "How to pay" (optional)<textarea id="finSetInstr" rows="3" style="width:100%" maxlength="800">' + escapeHtml(r.settings.paymentInstructions) + '</textarea></label>' +
     '<label style="display:block">Note at the foot of every invoice (optional)<textarea id="finSetNote" rows="2" style="width:100%" maxlength="500">' + escapeHtml(r.settings.invoiceNote) + '</textarea></label>' +
     '<button type="button" data-fin="save-wording">Save wording</button></details>';
 
