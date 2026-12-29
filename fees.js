@@ -95,7 +95,7 @@ function finGoSub(name) {
   else if (name === 'payroll') payShow();
   else if (name === 'invoices') finLoadInvoices();
   else if (name === 'awards') finLoadAwards();
-  else if (name === 'services') finLoadServices();
+  else if (name === 'services') { if (FIN.svcMode === 'uniforms') finLoadUniforms(); else finLoadServices(); }
   else finLoadSchedule();
 }
 
@@ -265,6 +265,7 @@ function finRenderLedger() {
     '<label>Note<input id="finChargeNote" type="text" maxlength="200"></label>' +
     '<button type="button" data-fin="charge-review">Review charge</button></div>' +
     '<p class="subtitle">Meals, Shuttle, clubs and Extra Lessons are set on the <button type="button" class="linkBtn" data-fin-sub="services">Optional services</button> page, where they repeat every term until unticked.</p>' +
+    finUniformFormHtml(r) +
     '<h3>Fee profile</h3><div class="finForm">' +
     '<label>Learner<select id="finProfLearner"><option' + (s.learnerType === 'New' ? ' selected' : '') + '>New</option><option' + (s.learnerType === 'Returning' ? ' selected' : '') + '>Returning</option></select></label>' +
     (/^SSS/.test(s.className) ? '<label>Track<select id="finProfTrack"><option' + (s.track === 'Science' ? ' selected' : '') + '>Science</option><option' + (s.track === 'Arts & Commercial' ? ' selected' : '') + '>Arts &amp; Commercial</option></select></label>' : '') +
@@ -1705,6 +1706,14 @@ function finOnClick(e) {
     case 'svc-prices': finSvcSavePrices(); break;
     case 'svc-email': finSvcEmail(); break;
     case 'svc-all': finSvcColumn(b.getAttribute('data-code'), true); break;
+    case 'svc-mode':
+      if (b.getAttribute('data-mode') === 'uniforms') { if (FIN.svc && finSvcChanges().length && !window.confirm('You have service changes that are not saved. Leave without saving?')) break; FIN.svcMode = 'uniforms'; finLoadUniforms(); }
+      else { if (finUniOrders().orders.length && !window.confirm('You have uniform quantities that are not added. Leave without adding them?')) break; FIN.svcMode = 'termly'; finLoadServices(); }
+      break;
+    case 'uni-save': finUniSave(); break;
+    case 'uni-prices': finUniSavePrices(); break;
+    case 'uni-one': finUniOne(); break;
+    case 'uni-open': FIN.svcMode = 'uniforms'; finShowSub('services'); break;
     case 'copy-sched': var f = $('finCopyFrom').value.split('|');
       call('finCopySchedule', { fromSession: f[0], fromTerm: f[1], toSession: $('finCopyToSession').value.trim(), toTerm: $('finCopyToTerm').value })
         .then(function (r) { if (r && r.success) { finMsg('Copied ' + r.lines + ' fee lines. Now adjust any amounts that changed.', true); FIN.session = $('finCopyToSession').value.trim(); FIN.term = $('finCopyToTerm').value; FIN.sessions = []; finLoadSchedule(); } else finMsg((r && r.error) || 'Not copied.'); }).catch(finFail); break;
@@ -1736,6 +1745,10 @@ function finOnChange(e) {
   else if (t.id === 'finOsSort') { FIN.osF.sort = t.value; finRenderOutstanding(); }
   else if (t.id === 'finOsOwing') { FIN.osF.owingOnly = t.checked; finRenderOutstanding(); }
   else if (t.id === 'finSvcTerm') { var sv = t.value.split('|'); FIN.session = sv[0]; FIN.term = sv[1]; finLoadServices(); }
+  else if (t.id === 'finUniTerm' || t.id === 'finUniClass') {
+    if (finUniOrders().orders.length && !window.confirm('You have uniform quantities that are not added. Leave without adding them?')) { t.value = t.id === 'finUniClass' ? FIN.uni.className : FIN.uni.session + '|' + FIN.uni.term; return; }
+    if (t.id === 'finUniTerm') { var uv = t.value.split('|'); FIN.session = uv[0]; FIN.term = uv[1]; finLoadUniforms(); } else finLoadUniforms(t.value);
+  }
   else if (t.id === 'finSvcClass') {
     if (finSvcChanges().length && !window.confirm('You have changes for ' + FIN.svc.className + ' that are not saved. Leave without saving?')) { t.value = FIN.svc.className; return; }
     finLoadServices(t.value);
@@ -1753,6 +1766,7 @@ function finOnInput(e) {
   else if (e.target.getAttribute && e.target.getAttribute('data-split')) finSplitUpdate(e.target.getAttribute('data-split'));
   else if (e.target.id === 'finPayAmount') finSplitUpdate('pay');
   else if (e.target.getAttribute && e.target.getAttribute('data-svc-amt') !== null) finSvcCount();
+  else if (e.target.getAttribute && e.target.getAttribute('data-uni-qty') !== null) finUniCount();
 }
 /* Leaving the page mid-send would stop it part-way. It is safe to resume, but
    better not to stop by accident. */
@@ -1813,7 +1827,7 @@ function finRenderServices(resultHtml) {
           (c.chargedNow ? '<div class="subtitle" style="font-size:11px">on this bill ' + finMoney(c.chargedNow) + '</div>' : '') + '</td>';
       }).join('') + '</tr>';
   }).join('') || '<tr><td colspan="' + (r.items.length + 1) + '" class="subtitle">No active pupils in this class.</td></tr>';
-  finSet('finBody',
+  finSet('finBody', finSvcModeBar('termly') +
     '<div class="finForm" style="margin-bottom:8px">' + finTermOptions('finSvcTerm', r.session + '|' + r.term) + '<label>Class <select id="finSvcClass">' + classOpts + '</select></label></div>' +
     (reviewTotal ? '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED"><strong>' + reviewTotal + '</strong> service' + (reviewTotal === 1 ? '' : 's') +
       ' charged in ' + escapeHtml(r.prevLabel) + ' ' + (reviewTotal === 1 ? 'is' : 'are') + ' not on this term\u2019s bill yet, in ' + review.length + ' class' + (review.length === 1 ? '' : 'es') + ' (marked in the class list). ' +
@@ -1904,7 +1918,7 @@ function finSvcSavePrices() {
 
 /* Sends updated invoices to the families from the last save, in batches. */
 function finSvcEmail() {
-  var ids = FIN.svcToEmail || [], r = FIN.svc;
+  var ids = FIN.svcToEmail || [], r = FIN.svcMode === 'uniforms' && FIN.uni ? FIN.uni : FIN.svc;
   if (!ids.length) return;
   var params = { session: r.session, term: r.term, className: '', payBy: '', skipNilDue: false, onlyFailed: false, changedOnly: true, studentIds: ids };
   finSet('finSvcSend', '<p class="subtitle">Checking...</p>');
@@ -1929,3 +1943,121 @@ function finSvcEmail() {
 }
 
 window.initFeesTab = initFeesTab;
+
+/* ---------- Uniforms (29 Dec 2026): any pupil, any time, charged once ---------- */
+function finSvcModeBar(mode) {
+  var b = function (m, label) {
+    return '<button type="button" data-fin="svc-mode" data-mode="' + m + '"' + (m === mode ? ' aria-pressed="true" style="background:#004AAD;color:#fff;border-color:#004AAD"' : ' aria-pressed="false"') + '>' + label + '</button>';
+  };
+  return '<div class="finForm" style="margin-bottom:10px">' + b('termly', 'Termly services') + b('uniforms', 'Uniforms') + '</div>';
+}
+function finLoadUniforms(className) {
+  finSet('finBody', '<p class="subtitle">Loading...</p>');
+  call('finGetUniforms', { session: FIN.session, term: FIN.term, className: className || (FIN.uni && FIN.uni.className) || '' }).then(function (r) {
+    if (!r || !r.success) { finSet('finBody', ''); finMsg((r && r.error) || 'Could not load uniforms.'); return; }
+    FIN.uni = r; FIN.session = r.session; FIN.term = r.term; FIN.canEdit = !!r.canEdit;
+    if (r.sessions && r.sessions.length) FIN.sessions = r.sessions;
+    finRenderUniforms();
+  }).catch(function () { finSet('finBody', ''); finMsg('Could not reach the server.'); });
+}
+function finRenderUniforms(resultHtml) {
+  var r = FIN.uni, E = FIN.canEdit;
+  var unpriced = r.items.filter(function (i) { return i.price === null; }).length;
+  var classOpts = r.classes.map(function (c) { return '<option value="' + escapeHtml(c) + '"' + (c === r.className ? ' selected' : '') + '>' + escapeHtml(c) + '</option>'; }).join('');
+  var prices = '<details' + (E && unpriced === r.items.length ? ' open' : '') + '><summary><strong>Uniform prices</strong> <span class="subtitle">(one price for every class and every term)</span></summary>' +
+    '<p class="subtitle">0 means the item is not sold. Changing a price affects new orders only.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Item</th><th>Price (₦)</th></tr></thead><tbody>' +
+    r.items.map(function (i) {
+      return '<tr><td>' + escapeHtml(i.name) + '</td><td>' + (E ? '<input type="number" min="0" step="any" data-uni-price="' + escapeHtml(i.code) + '" value="' + (i.price !== null ? i.price : '') + '" placeholder="not set" style="width:130px">'
+        : (i.price !== null ? finMoney(i.price) : 'not set')) + '</td></tr>';
+    }).join('') + '</tbody></table></div>' + (E ? '<button type="button" data-fin="uni-prices">Save prices</button>' : '') + '</details>';
+  var head = '<th style="position:sticky;left:0;background:#fff;z-index:1">Pupil</th>' + r.items.map(function (i) {
+    return '<th style="min-width:84px">' + escapeHtml(i.name) + '<div class="subtitle" style="font-size:11px;font-weight:normal">' + (i.price > 0 ? finMoney(i.price) : i.price === 0 ? 'not sold' : 'no price') + '</div></th>';
+  }).join('') + '<th>Bought this session</th>';
+  var rows = r.pupils.map(function (p) {
+    var bought = p.bought.map(function (b) { return escapeHtml(b.description.replace(/^Uniform\s*-\s*/, '')) + ' <span class="subtitle">(' + escapeHtml(b.term) + ')</span>'; }).join('<br>');
+    return '<tr><td style="position:sticky;left:0;background:#fff">' + escapeHtml(p.name) + (p.learnerType === 'New' ? '<div class="subtitle" style="font-size:11px">new learner</div>' : '') + '</td>' +
+      r.items.map(function (i) {
+        var ok = E && i.price > 0;
+        return '<td><input type="number" min="0" max="' + r.maxQty + '" step="1" inputmode="numeric" data-uni-qty="' + escapeHtml(p.id) + '|' + escapeHtml(i.code) + '" aria-label="' + escapeHtml(i.name + ' for ' + p.name) + '"' +
+          (ok ? '' : ' disabled') + ' placeholder="' + (ok ? '0' : '—') + '" style="width:58px"></td>';
+      }).join('') + '<td style="font-size:12px">' + (bought || '<span class="subtitle">—</span>') + '</td></tr>';
+  }).join('') || '<tr><td colspan="' + (r.items.length + 2) + '" class="subtitle">No active pupils in this class.</td></tr>';
+  finSet('finBody', finSvcModeBar('uniforms') +
+    '<div class="finForm" style="margin-bottom:8px">' + finTermOptions('finUniTerm', r.session + '|' + r.term) + '<label>Class <select id="finUniClass">' + classOpts + '</select></label></div>' +
+    '<div id="finUniOut">' + (resultHtml || '') + '</div>' + prices +
+    (unpriced && E ? '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED">' + unpriced + ' item' + (unpriced === 1 ? ' has' : 's have') + ' no price yet, so ' + (unpriced === 1 ? 'it' : 'they') + ' cannot be ordered. Set prices above.</p>' : '') +
+    '<p class="subtitle" style="margin-top:12px">For any pupil, new or returning, at any time of year. Enter how many of each item the family is buying. They are added to the ' + escapeHtml(r.term) + ' bill once and are not repeated next term. ' +
+    'New learners also get their uniform through the fee schedule. To undo an order, reverse that charge on the pupil\u2019s page.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable" id="finUniGrid"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    (E ? '<div class="finForm" style="margin-top:8px"><button type="button" data-fin="uni-save">Add to ' + escapeHtml(r.term) + ' bills</button><span class="subtitle" id="finUniCount"></span></div>' : ''));
+  finUniCount();
+}
+function finUniOrders() {
+  var r = FIN.uni, price = {}, by = {}, total = 0, count = 0, bad = '';
+  r.items.forEach(function (i) { price[i.code] = i.price; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-uni-qty]'), function (el) {
+    if (el.value === '') return;
+    var q = Number(el.value), k = el.getAttribute('data-uni-qty').split('|');
+    if (!q) return;
+    if (q !== Math.floor(q) || q < 1 || q > r.maxQty) { bad = 'Quantities must be whole numbers from 1 to ' + r.maxQty + '.'; return; }
+    (by[k[0]] || (by[k[0]] = [])).push({ code: k[1], qty: q });
+    total += q * (price[k[1]] || 0); count += q;
+  });
+  return { orders: Object.keys(by).map(function (id) { return { studentId: id, items: by[id] }; }), total: total, count: count, bad: bad };
+}
+function finUniCount() {
+  if (!$('finUniCount')) return;
+  var o = finUniOrders();
+  finSet('finUniCount', o.bad ? '<span style="color:#BE123C">' + escapeHtml(o.bad) + '</span>' : o.count ? o.count + ' item' + (o.count === 1 ? '' : 's') + ' for ' + o.orders.length + ' pupil' + (o.orders.length === 1 ? '' : 's') + ', ' + finMoney(o.total) : '');
+}
+function finUniSave() {
+  var o = finUniOrders(), r = FIN.uni;
+  if (o.bad) { finMsg(o.bad); return; }
+  if (!o.orders.length) { finMsg('Enter a quantity for at least one item.'); return; }
+  finMsg('');
+  finAsk('Add <strong>' + o.count + '</strong> uniform item' + (o.count === 1 ? '' : 's') + ' for <strong>' + o.orders.length + '</strong> pupil' + (o.orders.length === 1 ? '' : 's') + ' in ' + escapeHtml(r.className) + ', totalling <strong>' + finMoney(o.total) + '</strong>, to their ' + escapeHtml(r.term) + ' bills?', 'Add', function () {
+    call('finOrderUniform', { session: r.session, term: r.term, orders: o.orders }).then(function (x) {
+      finSet('finConfirm', '');
+      if (!x || !x.success) { finMsg((x && x.error) || 'Nothing was added.'); return; }
+      finMsg('Uniforms added: ' + finMoney(x.total) + '.', true);
+      FIN.svcToEmail = x.toEmail;
+      var html = '<p><strong>' + finMoney(x.total) + '</strong> added to ' + escapeHtml(x.term) + ' bills: ' + x.added.map(function (a) { return escapeHtml(a.name) + ' (' + escapeHtml(a.items) + ', ' + finMoney(a.amount) + ')'; }).join('; ') + '.</p>';
+      if (x.toEmail.length) html += '<div style="border-left:4px solid #004AAD;padding:6px 10px;margin:8px 0"><p style="margin:0 0 6px 0"><strong>' + x.toEmail.length + '</strong> famil' + (x.toEmail.length === 1 ? 'y has' : 'ies have') +
+        ' an invoice for ' + escapeHtml(x.term) + ' that is now out of date. Their online link already shows the new amount; the attached PDF does not.</p>' +
+        '<button type="button" data-fin="svc-email">Email updated invoices to ' + x.toEmail.length + ' famil' + (x.toEmail.length === 1 ? 'y' : 'ies') + '</button><div id="finSvcSend"></div></div>';
+      var keep = html;
+      call('finGetUniforms', { session: r.session, term: r.term, className: r.className }).then(function (g) { if (g && g.success) { FIN.uni = g; finRenderUniforms(keep); } });
+    }).catch(finFail);
+  });
+}
+function finUniSavePrices() {
+  var prices = {};
+  Array.prototype.forEach.call(document.querySelectorAll('[data-uni-price]'), function (el) { if (el.value !== '') prices[el.getAttribute('data-uni-price')] = el.value; });
+  call('finSaveUniformPrices', { prices: prices }).then(function (x) {
+    if (!x || !x.success) { finMsg((x && x.error) || 'Prices not saved.'); return; }
+    finMsg('Uniform prices saved.', true);
+    finLoadUniforms(FIN.uni.className);
+  }).catch(function () { finMsg('Could not reach the server.'); });
+}
+/* Pupil page: one item at a time. */
+function finUniformFormHtml(r) {
+  var list = (r.uniforms || []).filter(function (i) { return i.price > 0; });
+  if (!(r.uniforms || []).length) return '';
+  return '<h3>Add uniform</h3>' + (list.length ?
+    '<div class="finForm"><label>Item<select id="finUniItem">' + list.map(function (i) { return '<option value="' + escapeHtml(i.code) + '" data-price="' + i.price + '">' + escapeHtml(i.name) + ' — ' + finMoney(i.price) + '</option>'; }).join('') + '</select></label>' +
+    '<label>Quantity<input id="finUniQty" type="number" min="1" max="20" step="1" value="1" inputmode="numeric" style="width:80px"></label>' +
+    '<button type="button" data-fin="uni-one">Review uniform</button></div>' +
+    '<p class="subtitle">Added once to the ' + escapeHtml(FIN.term) + ' bill. For several pupils at once, use <button type="button" class="linkBtn" data-fin="uni-open">Optional services › Uniforms</button>.</p>'
+    : '<p class="subtitle">Uniform prices are not set yet. Set them under <button type="button" class="linkBtn" data-fin="uni-open">Optional services › Uniforms</button>.</p>');
+}
+function finUniOne() {
+  var s = FIN.ledger.student, sel = $('finUniItem'), q = Number($('finUniQty').value);
+  if (!sel) return;
+  if (!(q >= 1 && q <= 20 && q === Math.floor(q))) { finMsg('Enter a quantity from 1 to 20.'); return; }
+  var opt = sel.options[sel.selectedIndex], price = Number(opt.getAttribute('data-price')), name = opt.text.split(' — ')[0];
+  finMsg('');
+  finAsk('Add <strong>' + escapeHtml(name) + (q > 1 ? ' x ' + q : '') + '</strong> (' + finMoney(price * q) + ') to <strong>' + escapeHtml(s.name) + '</strong>\u2019s ' + escapeHtml(FIN.term) + ' bill?', 'Confirm & Add', function () {
+    call('finOrderUniform', { session: FIN.session, term: FIN.term, orders: [{ studentId: s.id, items: [{ code: sel.value, qty: q }] }] }).then(function (r) { finDone(r, 'Uniform added.', s.id); }).catch(finFail);
+  });
+}
