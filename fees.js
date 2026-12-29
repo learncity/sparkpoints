@@ -136,7 +136,13 @@ function finRenderOverview() {
       '</td><td>' + escapeHtml(p.receiptNo) + '</td></tr>';
   }).join('') : '<tr><td colspan="5" class="subtitle">No payments recorded here yet.</td></tr>';
   var th = '<th>Students</th><th>Charged (net)</th><th>Collected</th><th>Outstanding</th><th>Collection rate</th><th>Owing</th>';
-  finSet('finBody',
+  /* 29 Dec 2026: the Bursar had not found the Split button, so say it here. */
+  var todo = FIN.canEdit && o.unsplit ? '<div style="border:2px solid #BE123C;border-radius:8px;padding:10px 12px;margin:0 0 12px 0;background:#FFF1F2">' +
+    '<strong style="color:#BE123C">' + o.unsplit + ' payment' + (o.unsplit === 1 ? ' is' : 's are') + ' not split yet.</strong> ' +
+    'Say what each one paid for, so bills and the account totals are right. ' +
+    '<button type="button" data-fin="open-unsplit" style="background:#BE123C;color:#fff;border-color:#BE123C">Show payments to split</button></div>' : '';
+  var passOn = FIN.canEdit ? '<p style="margin:0 0 12px 0"><button type="button" class="linkBtn" data-fin="open-unsplit">Money by account: what was paid into the wrong account, and record money passed on</button></p>' : '';
+  finSet('finBody', todo + passOn +
     '<div style="margin-bottom:8px">' + finTermPicker() + '</div>' +
     '<div class="statGrid">' +
     card('Charged this term (after discounts)', finMoney(t.termCharged)) + card('Collected this term', finMoney(t.termPaid), 'good') +
@@ -264,7 +270,7 @@ function finRenderLedger() {
     '<label>Amount (₦)<input id="finChargeAmount" type="number" min="1" step="any" inputmode="decimal"></label>' +
     '<label>Note<input id="finChargeNote" type="text" maxlength="200"></label>' +
     '<button type="button" data-fin="charge-review">Review charge</button></div>' +
-    '<p class="subtitle">Meals, Shuttle, clubs and Extra Lessons are set on the <button type="button" class="linkBtn" data-fin-sub="services">Optional services</button> page, where they repeat every term until unticked.</p>' +
+    '<p class="subtitle">Meals, Shuttle, clubs and After School Lessons are set on the <button type="button" class="linkBtn" data-fin-sub="services">Optional services</button> page, where they repeat every term until unticked.</p>' +
     finUniformFormHtml(r) +
     '<h3>Fee profile</h3><div class="finForm">' +
     '<label>Learner<select id="finProfLearner"><option' + (s.learnerType === 'New' ? ' selected' : '') + '>New</option><option' + (s.learnerType === 'Returning' ? ' selected' : '') + '>Returning</option></select></label>' +
@@ -287,6 +293,14 @@ function finRenderLedger() {
     '<div class="statCard"><span class="statLabel">Discounts</span><span class="statValue">' + finMoney(s.discounts) + '</span></div>' +
     '<div class="statCard"><span class="statLabel">Paid</span><span class="statValue good">' + finMoney(s.paid) + '</span></div>' +
     '<div class="statCard"><span class="statLabel">Balance</span><span class="statValue ' + (s.balance > 0 ? 'bad' : 'good') + '">' + finMoney(s.balance) + '</span></div></div>' +
+    (function () {
+      var need = (r.payments || []).filter(function (p) { return p.needsSplit; });
+      if (!E || !need.length) return '';
+      return '<div style="border:2px solid #BE123C;border-radius:8px;padding:10px 12px;margin:10px 0;background:#FFF1F2"><strong style="color:#BE123C">' +
+        (need.length === 1 ? 'A payment is not split yet.' : need.length + ' payments are not split yet.') + '</strong> Say what ' + (need.length === 1 ? 'it' : 'each') + ' paid for: ' +
+        need.map(function (p) { return '<button type="button" data-fin="split-pay" data-id="' + escapeHtml(p.id) + '" style="background:#004AAD;color:#fff;margin:4px 4px 0 0">Split ' + finMoney(p.amount) + (p.date ? ' of ' + escapeHtml(String(p.date).slice(0, 10)) : '') + '</button>'; }).join('') +
+        '<div class="subtitle" style="margin-top:4px">Do not reverse and re-enter it: Split keeps the receipt and the date.</div></div>';
+    })() +
     '<div class="finForm" style="margin-top:8px">' +
     (E ? '<button type="button" data-fin="led-charge">Charge for ' + escapeHtml(FIN.session + ' ' + FIN.term) + '</button>' : '') +
     '<button type="button" data-fin="led-invoice">Invoice for ' + escapeHtml(FIN.session + ' ' + FIN.term) + '</button>' +
@@ -315,7 +329,7 @@ function finSplitBoxHtml(id, items, bf, current) {
     return '<tr><td>' + x.label + '</td><td style="font-size:12px">' + escapeHtml(labels[x.account] || x.account) + '</td><td style="text-align:right">' + finMoney(x.owed) + '</td>' +
       '<td><input type="number" min="0" step="any" data-split="' + id + '" data-key="' + escapeHtml(x.key) + '" data-owed="' + x.owed + '" value="' + (cur[x.key] || '') + '" style="width:110px"></td></tr>';
   }).join('') || '<tr><td colspan="4" class="subtitle">Nothing is owing. The whole payment will be a credit.</td></tr>';
-  var purposes = ['Next term school fees', 'Transport', 'Extra lessons', 'Other'];
+  var purposes = ['Next term school fees', 'Transport', 'After School Lessons', 'Other'];
   var curCredit = (current || []).filter(function (x) { return x.code === 'CREDIT'; })[0];
   var curPurpose = curCredit ? curCredit.description.split(' — ')[0] : '';
   return '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin:6px 0">' +
@@ -978,7 +992,7 @@ function finNextTerm(session, term) {
   var m = /^(\d{4})\/(\d{4})$/.exec(session || '');
   return m ? { session: (Number(m[1]) + 1) + '/' + (Number(m[2]) + 1), term: 'Term 1' } : { session: session, term: term };
 }
-var FIN_SCOPE_LABEL = { 'All fees': 'All fees', TUI: 'Tuition', 'TUI,EXL': 'Tuition and extra lessons', EXL: 'Extra lessons' };
+var FIN_SCOPE_LABEL = { 'All fees': 'All fees', TUI: 'Tuition', 'TUI,EXL': 'Tuition and After School Lessons', EXL: 'After School Lessons' };
 function finScopeLabel(s) { return FIN_SCOPE_LABEL[s] || s; }
 function finAwardAmount(a) { return a.type === 'Percentage' ? a.percent + '%' : finMoney(a.amount) + ' a term'; }
 
@@ -1025,7 +1039,7 @@ function finRenderSchedule() {
     html += step(4, 'The school roll', '<p class="subtitle">Bring the fee records up to date with the school roll: class moves, New pupils becoming Returning at a new school year, and pupils who have left. Then create fee records for anyone new.</p>' +
       '<button type="button" data-fin="roll-preview">Check the school roll</button><div id="finRollOut"></div>' +
       '<h4 style="margin:14px 0 4px 0">Pupils with no fee record</h4><div id="finNewPupils"><p class="subtitle">Checking the school roll...</p></div>');
-    html += step(5, 'Charge the term', '<p class="subtitle">Optional services (meals, shuttle, clubs, extra lessons) are charged with the term. Check their prices and who has them first: ' +
+    html += step(5, 'Charge the term', '<p class="subtitle">Optional services (meals, shuttle, clubs, After School Lessons) are charged with the term. Check their prices and who has them first: ' +
       '<button type="button" class="linkBtn" data-fin-sub="services">Optional services</button>. Preview first. Nothing is charged until you press the second button.</p>' +
       '<button type="button" data-fin="chg-preview">Preview the charge for ' + escapeHtml(r.session + ' ' + r.term) + '</button><div id="finChgOut"></div>');
     html += step(6, 'Send invoices', '<p class="subtitle">Once the term is charged, send every family its invoice.</p><button type="button" data-fin-sub="invoices">Go to Invoices</button>');
@@ -1569,7 +1583,7 @@ function finLedgerAwardsHtml(r) {
   return '<h3>Scholarships and standing discounts</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Session</th><th>Covers</th><th>Amount</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
     (!E ? '' : '<h3>Grant an award</h3><p class="subtitle">Comes off the bill every time a term of that session is charged — not off a term already charged.</p><div class="finForm">' +
       '<label>Session<input id="finAwSession" value="' + escapeHtml(FIN.session) + '" style="width:110px"></label>' +
-      '<label>Covers<select id="finAwScope"><option value="All fees">All fees</option><option value="TUI">Tuition only</option><option value="TUI,EXL">Tuition and extra lessons</option><option value="custom">Particular items...</option></select></label>' +
+      '<label>Covers<select id="finAwScope"><option value="All fees">All fees</option><option value="TUI">Tuition only</option><option value="TUI,EXL">Tuition and After School Lessons</option><option value="custom">Particular items...</option></select></label>' +
       '<label id="finAwCodesWrap" class="hidden">Item codes<input id="finAwCodes" placeholder="e.g. TUI, WEL" style="width:120px"></label>' +
       '<label>Type<select id="finAwType"><option>Percentage</option><option>Fixed amount</option></select></label>' +
       '<label id="finAwPctWrap">Percent<input id="finAwPct" type="number" min="1" max="100" step="any" style="width:80px"></label>' +
@@ -1647,6 +1661,7 @@ function finOnClick(e) {
     case 'split-fill': finSplitFill(b.getAttribute('data-box')); break;
     case 'split-clear': document.querySelectorAll('[data-split="' + b.getAttribute('data-box') + '"]').forEach(function (i) { i.value = ''; }); finSplitUpdate(b.getAttribute('data-box')); break;
     case 'split-pay': finOpenResplit(id); break;
+    case 'open-unsplit': FIN.reportKind = 'accounts'; finShowSub('report'); break;
     case 'split-save': finSaveResplit(); break;
     case 'split-cancel': finSet('finLedgerOut', ''); break;
     case 'xfer-save': finXferSave(); break;
@@ -1774,7 +1789,7 @@ window.addEventListener('beforeunload', function (e) {
   if (FIN.sending) { e.preventDefault(); e.returnValue = ''; }
 });
 
-/* ---------- optional services (meals, shuttle, clubs, extra lessons) ---------- */
+/* ---------- optional services (meals, shuttle, clubs, After School Lessons) ---------- */
 
 function finLoadServices(className) {
   finSet('finBody', '<p class="subtitle">Loading...</p>');
@@ -1963,13 +1978,18 @@ function finLoadUniforms(className) {
 function finRenderUniforms(resultHtml) {
   var r = FIN.uni, E = FIN.canEdit;
   var unpriced = r.items.filter(function (i) { return i.price === null; }).length;
+  var anyPrice = r.items.some(function (i) { return i.prices.LCMS !== null || i.prices.LCA !== null; });
+  var schoolName = (r.schools.find(function (s) { return s.code === r.school; }) || {}).name || r.school;
   var classOpts = r.classes.map(function (c) { return '<option value="' + escapeHtml(c) + '"' + (c === r.className ? ' selected' : '') + '>' + escapeHtml(c) + '</option>'; }).join('');
-  var prices = '<details' + (E && unpriced === r.items.length ? ' open' : '') + '><summary><strong>Uniform prices</strong> <span class="subtitle">(one price for every class and every term)</span></summary>' +
-    '<p class="subtitle">0 means the item is not sold. Changing a price affects new orders only.</p>' +
-    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Item</th><th>Price (₦)</th></tr></thead><tbody>' +
+  var prices = '<details' + (E && !anyPrice ? ' open' : '') + '><summary><strong>Uniform prices</strong> <span class="subtitle">(one price per school, for every class and term)</span></summary>' +
+    '<p class="subtitle">Learn City Model Schools covers Nursery and Primary; Learn City Academy covers Secondary. 0 means the item is not sold there. Changing a price affects new orders only.</p>' +
+    '<div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Item</th>' + r.schools.map(function (s) { return '<th>' + escapeHtml(s.code) + ' price (₦)<div class="subtitle" style="font-size:11px;font-weight:normal">' + escapeHtml(s.name) + '</div></th>'; }).join('') + '</tr></thead><tbody>' +
     r.items.map(function (i) {
-      return '<tr><td>' + escapeHtml(i.name) + '</td><td>' + (E ? '<input type="number" min="0" step="any" data-uni-price="' + escapeHtml(i.code) + '" value="' + (i.price !== null ? i.price : '') + '" placeholder="not set" style="width:130px">'
-        : (i.price !== null ? finMoney(i.price) : 'not set')) + '</td></tr>';
+      return '<tr><td>' + escapeHtml(i.name) + '</td>' + r.schools.map(function (s) {
+        var v = i.prices[s.code];
+        return '<td>' + (E ? '<input type="number" min="0" step="any" data-uni-price="' + escapeHtml(s.code + '|' + i.code) + '" value="' + (v !== null ? v : '') + '" placeholder="not set" style="width:120px" aria-label="' + escapeHtml(s.code + ' ' + i.name) + '">'
+          : (v !== null ? finMoney(v) : 'not set')) + '</td>';
+      }).join('') + '</tr>';
     }).join('') + '</tbody></table></div>' + (E ? '<button type="button" data-fin="uni-prices">Save prices</button>' : '') + '</details>';
   var head = '<th style="position:sticky;left:0;background:#fff;z-index:1">Pupil</th>' + r.items.map(function (i) {
     return '<th style="min-width:84px">' + escapeHtml(i.name) + '<div class="subtitle" style="font-size:11px;font-weight:normal">' + (i.price > 0 ? finMoney(i.price) : i.price === 0 ? 'not sold' : 'no price') + '</div></th>';
@@ -1986,7 +2006,8 @@ function finRenderUniforms(resultHtml) {
   finSet('finBody', finSvcModeBar('uniforms') +
     '<div class="finForm" style="margin-bottom:8px">' + finTermOptions('finUniTerm', r.session + '|' + r.term) + '<label>Class <select id="finUniClass">' + classOpts + '</select></label></div>' +
     '<div id="finUniOut">' + (resultHtml || '') + '</div>' + prices +
-    (unpriced && E ? '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED">' + unpriced + ' item' + (unpriced === 1 ? ' has' : 's have') + ' no price yet, so ' + (unpriced === 1 ? 'it' : 'they') + ' cannot be ordered. Set prices above.</p>' : '') +
+    '<p style="margin:8px 0"><strong>' + escapeHtml(r.className) + '</strong> is ' + escapeHtml(schoolName) + ': the grid uses its ' + escapeHtml(r.school) + ' prices.</p>' +
+    (unpriced && E ? '<p style="border-left:4px solid #EA580C;padding:6px 10px;background:#FFF7ED">' + unpriced + ' item' + (unpriced === 1 ? ' has' : 's have') + ' no ' + escapeHtml(r.school) + ' price yet, so ' + (unpriced === 1 ? 'it' : 'they') + ' cannot be ordered for this class. Set prices above.</p>' : '') +
     '<p class="subtitle" style="margin-top:12px">For any pupil, new or returning, at any time of year. Enter how many of each item the family is buying. They are added to the ' + escapeHtml(r.term) + ' bill once and are not repeated next term. ' +
     'New learners also get their uniform through the fee schedule. To undo an order, reverse that charge on the pupil\u2019s page.</p>' +
     '<div style="overflow-x:auto"><table class="finTable" id="finUniGrid"><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -2033,7 +2054,11 @@ function finUniSave() {
 }
 function finUniSavePrices() {
   var prices = {};
-  Array.prototype.forEach.call(document.querySelectorAll('[data-uni-price]'), function (el) { if (el.value !== '') prices[el.getAttribute('data-uni-price')] = el.value; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-uni-price]'), function (el) {
+    if (el.value === '') return;
+    var k = el.getAttribute('data-uni-price').split('|');
+    (prices[k[0]] || (prices[k[0]] = {}))[k[1]] = el.value;
+  });
   call('finSaveUniformPrices', { prices: prices }).then(function (x) {
     if (!x || !x.success) { finMsg((x && x.error) || 'Prices not saved.'); return; }
     finMsg('Uniform prices saved.', true);
