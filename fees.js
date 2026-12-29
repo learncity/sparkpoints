@@ -67,7 +67,7 @@ function finBuildShell() {
     '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px">' +
     '<strong id="finTermLabel">Fees</strong>' +
     '<span style="padding:2px 10px;border-radius:12px;font-size:13px;' + (FIN.canEdit ? 'background:#ECFDF5;color:#047857;border:1px solid #6EE7B7' : 'background:#EEF2FF;color:#4338CA;border:1px solid #C7D2FE') + '">' +
-    (FIN.canEdit ? 'Bursar — can edit fees' : 'Fees: view only') + '</span></div>' +
+    (FIN.canEdit ? 'Bursar — can edit fees' : state.role === 'Head of IT' ? 'Fees: view only, can send invoices' : 'Fees: view only') + '</span></div>' +
     '<div id="finSubBar" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' +
     subs.map(function (s) { return '<button type="button" class="finSubBtn" data-fin-sub="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div>' +
     '<p id="finMsg" class="error"></p><div id="finConfirm"></div><div id="finBody"><p class="subtitle">Loading...</p></div>';
@@ -1247,7 +1247,7 @@ function finLoadInvoices() {
 }
 
 function finRenderInvoices() {
-  var r = FIN.invList, E = FIN.canEdit, c = r.counts;
+  var r = FIN.invList, E = FIN.canEdit, S = E || !!r.canSendInvoices, c = r.counts;
   var card = function (label, v, cls) { return '<div class="statCard"><span class="statLabel">' + label + '</span><span class="statValue ' + (cls || '') + '">' + v + '</span></div>'; };
   var classOpts = '<option value="">The whole school</option>' + r.classes.map(function (x) { return '<option>' + escapeHtml(x) + '</option>'; }).join('');
   var attention = r.attention.length ? '<h3>Needs attention</h3><div style="overflow-x:auto"><table class="finTable"><thead><tr><th>Pupil</th><th>Class</th><th>Status</th><th>Due now</th></tr></thead><tbody>' +
@@ -1270,14 +1270,15 @@ function finRenderInvoices() {
   var showSel = '<label>Show <select id="finInvShow">' + [['all', 'All invoices'], ['withResults', 'Sent with results'], ['byBursar', 'Sent from the Fees tab'], ['notYet', 'Not sent yet']]
     .map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === show ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
 
-  var send = !E ? '' :
+  var send = !S ? '' :
     '<h3>Send invoices</h3>' +
     (r.logMissing ? '' : '') +
     '<div class="finForm"><label>To<select id="finInvClass">' + classOpts + '</select></label>' +
     '<label>Pay by (optional)<input id="finInvPayBy" type="date"></label>' +
     '<label class="check"><input type="checkbox" id="finInvSkipNil" checked> Skip families with nothing to pay</label>' +
     (c.feesChanged ? '<label class="check"><input type="checkbox" id="finInvChanged"> Only families whose bill has changed since their invoice (' + c.feesChanged + ')</label>' : '') +
-    '<button type="button" data-fin="inv-send-preview">Preview</button></div><div id="finInvSendOut"></div>' +
+    '<label class="check"><input type="checkbox" id="finInvAgain"> Send again to everyone, including families already sent (untick any you want to leave out)</label>' +
+    '<button type="button" data-fin="inv-send-preview">Preview</button></div><div id="finInvPick"></div><div id="finInvSendOut"></div>' +
     (c.failed ? '<p><button type="button" data-fin="inv-retry">Try the ' + c.failed + ' failed one' + (c.failed === 1 ? '' : 's') + ' again</button></p>' : '');
 
   var printing = '<h3>Print</h3><div class="finForm">' +
@@ -1309,19 +1310,52 @@ function finInvSendParams(onlyFailed) {
     className: onlyFailed ? '' : ($('finInvClass') ? $('finInvClass').value : ''),
     payBy: $('finInvPayBy') ? $('finInvPayBy').value : '',
     skipNilDue: $('finInvSkipNil') ? $('finInvSkipNil').checked : true, onlyFailed: !!onlyFailed,
-    changedOnly: !onlyFailed && !!($('finInvChanged') && $('finInvChanged').checked)
+    changedOnly: !onlyFailed && !finInvAgainOn() && !!($('finInvChanged') && $('finInvChanged').checked),
+    resendAll: !onlyFailed && finInvAgainOn(),
+    studentIds: !onlyFailed && finInvAgainOn() ? finInvPicked() : undefined
   };
+}
+/* Send again to everyone: a ticked list of the families in scope; unticked ones are left out. */
+function finInvAgainOn() { return !!($('finInvAgain') && $('finInvAgain').checked); }
+function finInvPickList() {
+  var r = FIN.invList, cls = $('finInvClass') ? $('finInvClass').value : '', skip = $('finInvSkipNil') ? $('finInvSkipNil').checked : true;
+  return r.rows.filter(function (a) { return a.hasEmail && (!cls || a.className === cls) && !(skip && !(a.due > 0.005)) && !/not charged/.test(a.status); });
+}
+function finInvPicked() {
+  FIN.invOff = FIN.invOff || {};
+  return finInvPickList().filter(function (a) { return !FIN.invOff[a.id]; }).map(function (a) { return a.id; });
+}
+function finInvPickCount() {
+  var n = finInvPicked().length, all = finInvPickList().length;
+  finSet('finInvPickCount', '<strong>' + n + '</strong> of ' + all + ' famil' + (all === 1 ? 'y' : 'ies') + ' ticked');
+}
+function finInvRenderPick() {
+  FIN.invSendPlan = null; finSet('finInvSendOut', '');
+  if (!finInvAgainOn()) { finSet('finInvPick', ''); return; }
+  if ($('finInvChanged')) $('finInvChanged').checked = false;
+  FIN.invOff = FIN.invOff || {};
+  var list = finInvPickList();
+  finSet('finInvPick', '<p class="subtitle">Each family below gets a new invoice as it stands today. Where one was sent before, the new one says it replaces it. Families with no parent email are not listed: print theirs.</p>' +
+    '<p><span id="finInvPickCount"></span> &nbsp; <button type="button" class="linkBtn" data-fin="inv-pick-all">Tick all</button> · <button type="button" class="linkBtn" data-fin="inv-pick-none">Untick all</button></p>' +
+    '<div style="overflow:auto;max-height:420px"><table class="finTable"><thead><tr><th></th><th>Pupil</th><th>Class</th><th>Last invoice</th><th>Due now</th></tr></thead><tbody>' +
+    (list.map(function (a) {
+      return '<tr><td><input type="checkbox" class="finInvPickBox" data-id="' + escapeHtml(a.id) + '"' + (FIN.invOff[a.id] ? '' : ' checked') + ' aria-label="Send to ' + escapeHtml(a.name) + '"></td><td>' + escapeHtml(a.name) + '</td><td>' + escapeHtml(a.className) +
+        '</td><td>' + escapeHtml(a.invoiceNo ? a.invoiceNo + ' (' + a.status + ')' : a.status) + '</td><td>' + finMoney(a.due) + '</td></tr>';
+    }).join('') || '<tr><td colspan="5" class="subtitle">Nobody to send to.</td></tr>') + '</tbody></table></div>' +
+    (list.length ? '<p><button type="button" data-fin="inv-send-preview">Preview</button></p>' : ''));
+  finInvPickCount();
 }
 function finInvSendPreview(onlyFailed) {
   var p = finInvSendParams(onlyFailed);
+  if (p.resendAll && !p.studentIds.length) { finMsg('Tick at least one family to send again.'); return; }
   finSet('finInvSendOut', '<p class="subtitle">Working out who would be sent an invoice...</p>');
   call('finSendInvoices', Object.assign({ preview: true }, p)).then(function (x) {
     if (!x || !x.success) { finSet('finInvSendOut', ''); finMsg((x && x.error) || 'Could not preview.'); return; }
     finMsg('');
     var names = function (l) { return l.map(function (w) { return escapeHtml(w.name) + ' (' + escapeHtml(w.className) + ')'; }).join(', '); };
     finSet('finInvSendOut',
-      '<p><strong>' + x.toSend + '</strong> ' + (p.changedOnly ? 'updated ' : '') + 'invoice' + (x.toSend === 1 ? '' : 's') + ' to send' + (p.className ? ' to ' + escapeHtml(p.className) : '') + ', totalling <strong>' + finMoney(x.totalDue) + '</strong>' +
-      (p.changedOnly ? '. Each says it replaces the one sent before' : '') +
+      '<p><strong>' + x.toSend + '</strong> ' + (p.changedOnly ? 'updated ' : '') + 'invoice' + (x.toSend === 1 ? '' : 's') + ' to send' + (p.resendAll ? ' again' : '') + (p.className ? ' to ' + escapeHtml(p.className) : '') + ', totalling <strong>' + finMoney(x.totalDue) + '</strong>' +
+      (p.changedOnly || p.resendAll ? '. Each one already sent is replaced by the new one' : '') +
       (p.payBy ? ', pay by ' + escapeHtml(p.payBy) : '') + '.</p><ul>' +
       (x.alreadySent ? '<li>' + x.alreadySent + ' already sent for this term' + (p.changedOnly ? ' with the bill unchanged' : '') + ' — not sent again. To send one again, do it from that pupil\'s page.</li>' : '') +
       (x.nilDue ? '<li>' + x.nilDue + ' with nothing to pay — skipped.</li>' : '') +
@@ -1345,7 +1379,7 @@ function finInvSendRun() {
         if (!r || !r.success) { FIN.sending = false; finMsg((r && r.error) || 'Sending stopped.'); finLoadInvoices(); return; }
         sent += r.sent; failed += r.failed; failures = failures.concat(r.failures || []);
         if (!r.done) { progress('Sending... ' + (sent + failed) + ' of ' + plan.toSend); step(); return; }
-        FIN.sending = false; FIN.invSendPlan = null;
+        FIN.sending = false; FIN.invSendPlan = null; FIN.invOff = {};
         finMsg(sent + ' invoice' + (sent === 1 ? '' : 's') + ' sent' + (failed ? ', ' + failed + ' failed — see Needs attention' : '') + '.', !failed);
         finLoadInvoices();
       }).catch(function () {
@@ -1459,7 +1493,7 @@ function finLedgerInvoice() {
         '<div style="border:1px solid #d1d5db;border-radius:8px;padding:12px;max-width:640px;background:#fff">' + r.html + '</div>' +
         finLinkBlock(r.link) +
         '<div class="finForm" style="margin-top:8px">' +
-        (FIN.canEdit ? '<label>Pay by (optional)<input id="finLedPayBy" type="date"></label><button type="button" data-fin="led-inv-send"' + (inv.emails.length ? '' : ' disabled title="No parent email on file"') + '>Email to parent' + (last && /Sent|Replaced|Withdrawn/.test(last.status) ? ' again' : '') + '</button> ' : '') +
+        (FIN.canEdit || r.canSendInvoices ? '<label>Pay by (optional)<input id="finLedPayBy" type="date"></label><button type="button" data-fin="led-inv-send"' + (inv.emails.length ? '' : ' disabled title="No parent email on file"') + '>Email to parent' + (last && /Sent|Replaced|Withdrawn/.test(last.status) ? ' again' : '') + '</button> ' : '') +
         '<button type="button" data-fin="led-inv-print">Print</button> <button type="button" class="linkBtn" data-fin="led-close">Close</button></div>'));
   }).catch(function () { finSet('finLedgerOut', '<p class="error">Could not reach the server.</p>'); });
 }
@@ -1501,7 +1535,7 @@ function finLedgerLinkCancel() {
 function finLedgerInvoiceSend() {
   var s = FIN.ledger.student, payBy = $('finLedPayBy') ? $('finLedPayBy').value : '';
   var again = FIN.ledgerInvoice && FIN.ledgerInvoice.replaces;
-  finAsk('Email the invoice for ' + escapeHtml(FIN.term) + ' to ' + escapeHtml(FIN.ledger.parentEmail) + '?' +
+  finAsk('Email the invoice for ' + escapeHtml(FIN.term) + ' to ' + escapeHtml(FIN.ledger.parentEmail || 'the parent email on file') + '?' +
     (again ? ' It will say it replaces invoice ' + escapeHtml(FIN.ledgerInvoice.replaces) + '.' : ''), 'Send', function () {
     call('finSendInvoice', { studentId: s.id, session: FIN.session, term: FIN.term, payBy: payBy }).then(function (r) {
       finDone(r, r && r.success ? 'Invoice ' + r.invoiceNo + ' sent.' : '', s.id);
@@ -1645,6 +1679,8 @@ function finOnClick(e) {
     case 'np-create': finNewPupilCreate(id); break;
     case 'inv-send-preview': finInvSendPreview(false); break;
     case 'inv-retry': finInvSendPreview(true); break;
+    case 'inv-pick-all': FIN.invOff = {}; finInvRenderPick(); break;
+    case 'inv-pick-none': FIN.invOff = FIN.invOff || {}; finInvPickList().forEach(function (a) { FIN.invOff[a.id] = true; }); finInvRenderPick(); break;
     case 'inv-send-run': finInvSendRun(); break;
     case 'inv-print': finInvPrint(b.getAttribute('data-which')); break;
     case 'save-wording': finSaveWording(); break;
@@ -1683,6 +1719,9 @@ function finOnChange(e) {
   else if (t.id === 'finSchedTerm') { var w = t.value.split('|'); FIN.session = w[0]; FIN.term = w[1]; finLoadSchedule(); }
   else if (t.id === 'finInvTermSel') { var q = t.value.split('|'); FIN.session = q[0]; FIN.term = q[1]; finLoadInvoices(); }
   else if (t.id === 'finInvShow') { FIN.invShow = t.value; finRenderInvoices(); }
+  else if (t.id === 'finInvAgain' || t.id === 'finInvClass' || t.id === 'finInvSkipNil') { finInvRenderPick(); }
+  else if (t.id === 'finInvChanged' && t.checked && $('finInvAgain') && $('finInvAgain').checked) { $('finInvAgain').checked = false; finInvRenderPick(); }
+  else if (t.classList && t.classList.contains('finInvPickBox')) { FIN.invOff = FIN.invOff || {}; if (t.checked) delete FIN.invOff[t.getAttribute('data-id')]; else FIN.invOff[t.getAttribute('data-id')] = true; FIN.invSendPlan = null; finSet('finInvSendOut', ''); finInvPickCount(); }
   else if (t.id === 'finReportKind') { FIN.reportKind = t.value; finRenderReport(); }
   else if (t.id === 'finSrTerm') { var sv2 = t.value.split('|'); FIN.session = sv2[0]; FIN.term = sv2[1]; finSet('finReportOut', '<p class="subtitle">Loading...</p>'); finLoadSplitReport(); }
   else if (t.id === 'finSrSection') { FIN.srF.section = t.value; FIN.srF.className = ''; finRenderItemsReport(); }
