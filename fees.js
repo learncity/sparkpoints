@@ -1303,7 +1303,7 @@ function finRenderInvoices() {
 
   var wording = !E ? '' :
     '<details><summary><strong>Invoice wording</strong></summary>' +
-    '<p class="subtitle" style="margin-top:8px">The bank accounts, the no-cash rule, the POS and where to send proof of payment are printed on every invoice, reminder and receipt (when something is still owed) by the system, by school: Access Bank and First Bank for Learn City Model Schools, Wema Bank for Learn City Academy, Fidelity Bank (Cooperative) for extra lessons, ballet and karate.</p>' +
+    '<p class="subtitle" style="margin-top:8px">The bank accounts, the no-cash rule, the POS and where to send proof of payment are printed on every invoice, reminder and receipt (when something is still owed) by the system, by school: Access Bank and First Bank for Learn City Model Schools, Wema Bank for Learn City Academy, Fidelity Bank (Cooperative) for After School Lessons, ballet, karate and coding.</p>' +
     '<label style="display:block;margin-top:8px">Extra note under "How to pay" (optional)<textarea id="finSetInstr" rows="3" style="width:100%" maxlength="800">' + escapeHtml(r.settings.paymentInstructions) + '</textarea></label>' +
     '<label style="display:block">Note at the foot of every invoice (optional)<textarea id="finSetNote" rows="2" style="width:100%" maxlength="500">' + escapeHtml(r.settings.invoiceNote) + '</textarea></label>' +
     '<button type="button" data-fin="save-wording">Save wording</button></details>';
