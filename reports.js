@@ -2,7 +2,7 @@
    Uses $, call, state, escapeHtml and fmtPts from app.js. */
 'use strict';
 
-const rpt = { view: 'child', term: '', session: '', options: null, child: null, cls: null, week: '', seq: 0 };
+const rpt = { view: 'child', term: '', session: '', period: 'term', week: '', from: '', to: '', options: null, child: null, seq: 0 };
 
 function rptOpenTab() {
   if (!$('reportsTab').dataset.ready) rptBuild();
@@ -16,9 +16,16 @@ function rptBuild() {
       '<div class="rptViews" role="group" aria-label="Report type">' +
         '<button type="button" class="smallBtn" data-view="child">Child</button>' +
         '<button type="button" class="smallBtn" data-view="class">Class</button>' +
-        '<button type="button" class="smallBtn hidden" data-view="week" id="rptWeekBtn">Weekly overview</button>' +
+        '<button type="button" class="smallBtn hidden" data-view="section" id="rptSectionBtn">Section</button>' +
+        '<button type="button" class="smallBtn hidden" data-view="school" id="rptSchoolBtn">Whole school</button>' +
       '</div>' +
       '<div id="rptTermArea"><label for="rptTerm">Term</label><select id="rptTerm"></select></div>' +
+      '<div><label for="rptPeriod">Period</label><select id="rptPeriod">' +
+        '<option value="term">Whole term</option><option value="week">One week</option>' +
+        '<option value="dates">Between two dates (half term)</option><option value="year">Whole year</option></select></div>' +
+      '<div id="rptFromArea"><label for="rptFrom">From</label><input type="date" id="rptFrom"></div>' +
+      '<div id="rptToArea"><label for="rptTo">To</label><input type="date" id="rptTo"></div>' +
+      '<div id="rptSectionArea"><label for="rptSectionSel">Section</label><select id="rptSectionSel"></select></div>' +
       '<div id="rptClassArea"><label for="rptClassSel">Class</label><select id="rptClassSel"></select></div>' +
       '<div id="rptChildArea"><label for="rptChildSel">Child</label><select id="rptChildSel"></select></div>' +
     '</div>' +
@@ -30,8 +37,18 @@ function rptBuild() {
   $('rptTerm').addEventListener('change', function () {
     const p = this.value.split('|');
     rpt.session = p[0]; rpt.term = p[1];
+    rpt.week = ''; rpt.from = ''; rpt.to = '';
+    $('rptFrom').value = ''; $('rptTo').value = '';
     rptLoadOptions();
   });
+  $('rptPeriod').addEventListener('change', function () {
+    const yearBefore = rpt.period === 'year';
+    rpt.period = this.value; rpt.week = '';
+    if (yearBefore || rpt.period === 'year') rptLoadOptions(); else rptShow();   /* a whole year can list more children */
+  });
+  $('rptFrom').addEventListener('change', function () { rpt.from = this.value; rptShow(); });
+  $('rptTo').addEventListener('change', function () { rpt.to = this.value; rptShow(); });
+  $('rptSectionSel').addEventListener('change', rptShow);
   $('rptClassSel').addEventListener('change', function () { rptFillChildren(); if (rpt.view === 'class') rptShow(); else $('rptOut').innerHTML = ''; });
   $('rptChildSel').addEventListener('change', rptShow);
 }
@@ -60,7 +77,7 @@ function rptOption(value, label) {
 }
 
 function rptLoadOptions() {
-  rptAsk('rptOptions', { term: rpt.term, session: rpt.session }, function (r) {
+  rptAsk('rptOptions', { term: rpt.term, session: rpt.session, period: rpt.period }, function (r) {
     rpt.options = r; rpt.term = r.term; rpt.session = r.session;
     const t = $('rptTerm'); t.innerHTML = '';
     r.terms.forEach(function (x) { t.appendChild(rptOption(x.session + '|' + x.term, x.term + ' ' + x.session)); });
@@ -69,7 +86,11 @@ function rptLoadOptions() {
     if (r.classes.length > 1) c.appendChild(rptOption('', 'Choose a class...'));
     r.classes.forEach(function (x) { c.appendChild(rptOption(x, x)); });
     if (r.classes.indexOf(keep) !== -1) c.value = keep;
-    $('rptWeekBtn').classList.toggle('hidden', !r.overview);
+    const sec = $('rptSectionSel'), keepSec = sec.value; sec.innerHTML = '';
+    (r.sections || []).forEach(function (x) { sec.appendChild(rptOption(x, x)); });
+    if ((r.sections || []).indexOf(keepSec) !== -1) sec.value = keepSec;
+    $('rptSectionBtn').classList.toggle('hidden', !(r.sections || []).length);
+    $('rptSchoolBtn').classList.toggle('hidden', !r.wholeSchool);
     rptFillChildren();
     rptShow();
   });
@@ -92,23 +113,48 @@ function rptShow() {
     b.classList.toggle('rptOn', on);
     b.setAttribute('aria-pressed', on);
   });
-  $('rptTermArea').classList.toggle('hidden', rpt.view === 'week');
-  $('rptClassArea').classList.toggle('hidden', rpt.view === 'week');
+  $('rptClassArea').classList.toggle('hidden', rpt.view !== 'class' && rpt.view !== 'child');
+  $('rptSectionArea').classList.toggle('hidden', rpt.view !== 'section');
   $('rptChildArea').classList.toggle('hidden', rpt.view !== 'child');
+  $('rptFromArea').classList.toggle('hidden', rpt.period !== 'dates');
+  $('rptToArea').classList.toggle('hidden', rpt.period !== 'dates');
   rpt.seq++;
   $('rptError').textContent = '';
   $('rptOut').innerHTML = '';
-  if (rpt.view === 'week') {
-    rptAsk('rptOverview', { weekStart: rpt.week }, rptRenderWeek);
-  } else if (rpt.view === 'class') {
-    const cls = $('rptClassSel').value;
-    if (!cls) { $('rptOut').innerHTML = '<p class="subtitle">Choose a class.</p>'; return; }
-    rptAsk('rptClass', { className: cls, term: rpt.term, session: rpt.session }, rptRenderClass);
-  } else {
-    const id = $('rptChildSel').value;
-    if (!id) { $('rptOut').innerHTML = '<p class="subtitle">Choose a child.</p>'; return; }
-    rptAsk('rptChild', { studentId: id, term: rpt.term, session: rpt.session }, rptRenderChild);
+  const ask = {
+    term: rpt.term, session: rpt.session, period: rpt.period,
+    from: rpt.period === 'week' ? rpt.week : rpt.period === 'dates' ? rpt.from : '',
+    to: rpt.period === 'dates' ? rpt.to : ''
+  };
+  if (rpt.view === 'child') {
+    ask.studentId = $('rptChildSel').value;
+    if (!ask.studentId) { $('rptOut').innerHTML = '<p class="subtitle">Choose a child.</p>'; return; }
+    rptAsk('rptChild', ask, rptRenderChild);
+    return;
   }
+  ask.scope = rpt.view;
+  if (rpt.view === 'class') {
+    ask.className = $('rptClassSel').value;
+    if (!ask.className) { $('rptOut').innerHTML = '<p class="subtitle">Choose a class.</p>'; return; }
+  }
+  if (rpt.view === 'section') ask.section = $('rptSectionSel').value;
+  rptAsk('rptClass', ask, rptRenderGroup);
+}
+
+/* Previous and next week buttons, when one week is showing. */
+function rptWeekNav(period, previous, next) {
+  if (period.kind !== 'week') return '';
+  return '<div class="rptViews"><button type="button" class="smallBtn" data-week="' + rptE(previous) + '">Previous week</button>' +
+    (next ? '<button type="button" class="smallBtn" data-week="' + rptE(next) + '">Next week</button>' : '') + '</div>';
+}
+function rptWireWeekNav() {
+  $('rptOut').querySelectorAll('[data-week]').forEach(function (b) {
+    b.addEventListener('click', function () { rpt.week = b.getAttribute('data-week'); rptShow(); });
+  });
+}
+function rptShiftWeek(day, n) {
+  const p = day.split('-').map(Number);
+  return new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)).toISOString().slice(0, 10);
 }
 
 /* ---------- shared pieces ---------- */
@@ -149,7 +195,9 @@ function rptCsv(name, head, rows) {
 function rptRenderChild(r) {
   rpt.child = r;
   const s = r.stats;
-  let html = '<h2>' + rptE(r.child.name) + '</h2><p class="subtitle">' + rptE(r.child.className + ' · ' + r.term + ' ' + r.session) + '</p>' +
+  if (r.period.kind === 'week') rpt.week = r.period.from;
+  let html = '<h2>' + rptE(r.child.name) + '</h2><p class="subtitle">' + rptE(r.child.className + ' · ' + r.period.label) + '</p>' +
+    (r.period.kind === 'week' ? rptWeekNav(r.period, rptShiftWeek(r.period.from, -7), rptShiftWeek(r.period.from, 7)) : '') +
     (s.flag ? '<p class="rptFlag">' + rptE(s.flag) + '</p>' : '') +
     '<button type="button" class="smallBtn" id="rptPrint">Print parent copy</button>' +
     rptCards([['Achievement', fmtPts(s.achievement)], ['Behaviour', fmtPts(s.behavioural)], ['Net', s.net, s.tier],
@@ -161,13 +209,13 @@ function rptRenderChild(r) {
     const detail = [e.note, e.actionTaken && 'Action: ' + e.actionTaken, e.followUp && e.followUp !== 'None required' && 'Follow-up: ' + e.followUp].filter(Boolean);
     return [rptE(e.date), rptE(e.category) + (e.level ? ' <span class="subtitle">L' + rptE(e.level) + '</span>' : ''),
       rptE(fmtPts(Number(e.points || 0))), detail.map(rptE).join('<br>'), rptE(e.staff)];
-  }), 'No entries this term.');
+  }), 'No entries in this period.');
 
   if (r.incidents !== null) {
     html += '<h3>Incidents</h3>' + rptTable(['Date', 'Type', 'What happened', 'Action', 'By'], r.incidents.map(function (i) {
       return [rptE(i.date), rptE(i.type) + (i.other ? '<br><span class="subtitle">with ' + rptE(i.other) + '</span>' : ''),
         rptE(i.description), rptE(i.actionTaken), rptE(i.reportedBy)];
-    }), 'No incidents this term.');
+    }), 'No incidents in this period.');
   }
 
   const inc = r.incidents !== null;
@@ -178,6 +226,7 @@ function rptRenderChild(r) {
     }), 'Nothing recorded yet.');
   $('rptOut').innerHTML = html;
   $('rptPrint').addEventListener('click', rptPrintChild);
+  rptWireWeekNav();
 }
 
 /* The parent copy leaves out notes, actions, follow-ups, staff names, the
@@ -189,13 +238,13 @@ function rptPrintChild() {
   if (!box) { box = document.createElement('div'); box.id = 'rptPrintBox'; document.body.appendChild(box); }
   box.innerHTML =
     '<h1>' + school + '</h1><h2>Behaviour and attendance report</h2>' +
-    '<p><strong>' + rptE(r.child.name) + '</strong><br>' + rptE(r.child.className + ' · ' + r.term + ' ' + r.session) + '</p>' +
-    rptTable(['Achievement points', 'Behaviour points', 'Net points', 'Tier', 'Attendance'],
-      [[rptE(fmtPts(s.achievement)), rptE(fmtPts(s.behavioural)), rptE(s.net), rptE(s.tier),
-        rptE(rptPct(s.attendancePct) + ' (' + s.absent + ' absent of ' + (s.present + s.absent) + ')')]], '') +
+    '<p><strong>' + rptE(r.child.name) + '</strong><br>' + rptE(r.child.className + ' · ' + r.period.label) + '</p>' +
+    rptTable(['Achievement points', 'Behaviour points', 'Net points'].concat(s.tier ? ['Tier'] : [], ['Attendance']),
+      [[rptE(fmtPts(s.achievement)), rptE(fmtPts(s.behavioural)), rptE(s.net)].concat(s.tier ? [rptE(s.tier)] : [],
+        [rptE(rptPct(s.attendancePct) + ' (' + s.absent + ' absent of ' + (s.present + s.absent) + ')')])], '') +
     '<h3>Entries</h3>' + rptTable(['Date', 'What', 'Points'], r.entries.map(function (e) {
       return [rptE(e.date), rptE(e.category), rptE(fmtPts(Number(e.points || 0)))];
-    }), 'No entries this term.') +
+    }), 'No entries in this period.') +
     (r.incidents !== null && r.incidents.length
       ? '<h3>Incidents</h3>' + rptTable(['Date', 'Type'], r.incidents.map(function (i) { return [rptE(i.date), rptE(i.type)]; }), '')
       : '') +
@@ -206,53 +255,75 @@ function rptPrintChild() {
   window.print();
 }
 
-/* ---------- class ---------- */
+/* ---------- class, section and whole school ---------- */
 
-function rptRenderClass(r) {
-  rpt.cls = r;
-  const inc = r.showIncidents;
-  const head = ['Child', 'Achievement', 'Behaviour', 'Net', 'Tier', 'L2', 'L3', 'L4-5', 'Attendance', 'Absent'].concat(inc ? ['Incidents'] : [], ['Flag']);
-  const values = function (x) {
-    return [x.name, x.achievement, x.behavioural, x.net, x.tier, x.l2, x.l3, x.l45, rptPct(x.attendancePct), x.absent].concat(inc ? [x.incidents] : [], [x.flag]);
-  };
-  $('rptOut').innerHTML = '<h2>' + rptE(r.className) + '</h2><p class="subtitle">' + rptE(r.term + ' ' + r.session + ' · ' + r.rows.length + ' children. Tap a name for the child report.') + '</p>' +
-    '<button type="button" class="smallBtn" id="rptCsvClass">Download CSV</button>' +
-    rptTable(head, r.rows.map(function (x) {
-      const cells = values(x).map(rptE);
-      cells[0] = '<button type="button" class="smallBtn linkName" data-id="' + rptE(x.id) + '">' + cells[0] + '</button>';
-      return cells;
-    }), 'No children recorded for this class in that term.');
-  $('rptCsvClass').addEventListener('click', function () {
-    rptCsv(r.className + ' ' + r.term + ' ' + r.session, head, r.rows.map(values));
-  });
-  $('rptOut').querySelectorAll('.linkName').forEach(function (b) {
-    b.addEventListener('click', function () { rpt.view = 'child'; $('rptChildSel').value = b.getAttribute('data-id'); rptShow(); });
-  });
+function rptName(x) {
+  return '<button type="button" class="smallBtn linkName" data-id="' + rptE(x.id) + '">' + rptE(x.name) + '</button>';
 }
 
-/* ---------- weekly overview ---------- */
+function rptTopList(list, withClass) {
+  return '<div class="rptTop"><h4>' + rptE(list.title) + '</h4>' +
+    rptTable(['#', 'Child'].concat(withClass ? ['Class'] : [], ['Net']), list.rows.map(function (x) {
+      return [rptE(x.rank), rptName(x)].concat(withClass ? [rptE(x.className)] : [], [rptE(x.net)]);
+    }), 'Nobody has net points in this period.') + '</div>';
+}
 
-function rptRenderWeek(r) {
-  rpt.week = r.weekStart;
-  const t = r.totals, p = r.previousTotals, inc = t.incidents !== null;
-  const before = function (v) { return 'week before: ' + v; };
-  const head = ['Class', 'Children', 'Achievement', 'Behaviour entries', 'Level 3+'].concat(inc ? ['Incidents'] : [], ['Attendance', 'Register days']);
-  const values = function (x) {
-    return [x.className, x.children, x.achievement, x.behaviour, x.serious].concat(inc ? [x.incidents] : [], [rptPct(x.attendancePct), x.registerDays]);
-  };
-  $('rptOut').innerHTML =
-    '<h2>Week ' + rptE(r.weekStart + ' to ' + r.weekEnd) + '</h2>' +
-    '<div class="rptViews"><button type="button" class="smallBtn" id="rptPrev">Previous week</button>' +
-    (r.nextWeek ? '<button type="button" class="smallBtn" id="rptNext">Next week</button>' : '') +
-    '<button type="button" class="smallBtn" id="rptCsvWeek">Download CSV</button></div>' +
-    rptCards([['Achievement', fmtPts(t.achievement), before(fmtPts(p.achievement))], ['Behaviour entries', t.behaviour, before(p.behaviour)],
-      ['Level 3+', t.serious, before(p.serious)]].concat(inc ? [['Incidents', t.incidents, before(p.incidents)]] : [],
-      [['Attendance', rptPct(t.attendancePct), before(rptPct(p.attendancePct))]])) +
-    '<h3>Needs attention</h3>' + rptTable(['Child', 'Class', 'Why'], r.attention.map(function (a) {
-      return [rptE(a.name), rptE(a.className), a.reasons.map(rptE).join('<br>')];
-    }), 'No Level 3+ entries, incidents or repeated absence this week.') +
-    '<h3>Classes</h3>' + rptTable(head, r.rows.map(function (x) { return values(x).map(rptE); }), 'No classes to show.');
-  $('rptPrev').addEventListener('click', function () { rpt.week = r.previousWeek; rptShow(); });
-  if (r.nextWeek) $('rptNext').addEventListener('click', function () { rpt.week = r.nextWeek; rptShow(); });
-  $('rptCsvWeek').addEventListener('click', function () { rptCsv('Week ' + r.weekStart, head, r.rows.map(values)); });
+function rptRenderGroup(r) {
+  if (r.period.kind === 'week') rpt.week = r.period.from;
+  const inc = r.showIncidents, t = r.totals, p = r.previousTotals;
+  const before = function (key, show) { return p ? 'week before: ' + (show ? show(p[key]) : p[key]) : ''; };
+  const isClass = r.scope === 'class';
+
+  const head = isClass
+    ? ['Child', 'Achievement', 'Behaviour', 'Net', 'Tier', 'L2', 'L3', 'L4-5', 'Attendance', 'Absent'].concat(inc ? ['Incidents'] : [], ['Flag'])
+    : ['Class', 'Children', 'Entries', 'Achievement', 'Behaviour entries', 'Level 3+'].concat(inc ? ['Incidents'] : [], ['Attendance', 'Register days']);
+  const values = isClass
+    ? function (x) { return [x.name, x.achievement, x.behavioural, x.net, x.tier, x.l2, x.l3, x.l45, rptPct(x.attendancePct), x.absent].concat(inc ? [x.incidents] : [], [x.flag]); }
+    : function (x) { return [x.className, x.children, x.entries, x.achievement, x.behaviour, x.serious].concat(inc ? [x.incidents] : [], [rptPct(x.attendancePct), x.registerDays]); };
+  const rows = isClass ? r.rows : r.classes;
+
+  let html = '<h2>' + rptE(r.title) + '</h2><p class="subtitle">' + rptE(r.period.label + ' · ' + t.children + ' children. Tap a name to open it.') + '</p>' +
+    rptWeekNav(r.period, r.previousFrom, r.nextFrom) +
+    rptCards([['Achievement', fmtPts(t.achievement), before('achievement', fmtPts)], ['Behaviour entries', t.behaviour, before('behaviour')],
+      ['Level 3+', t.serious, before('serious')]].concat(inc ? [['Incidents', t.incidents, before('incidents')]] : [],
+      [['Attendance', rptPct(t.attendancePct), before('attendancePct', rptPct)]])) +
+    '<h3>Top pupils</h3><p class="subtitle">Ranked by net points (achievement less behaviour). Children level on points share a place. For staff only.</p>' +
+    '<div class="rptTops">' + r.tops.map(function (l) { return rptTopList(l, !isClass); }).join('') + '</div>' +
+    (r.classTops.length ? '<details class="rptMore"><summary>Top 5 in each class</summary><div class="rptTops">' +
+      r.classTops.map(function (l) { return rptTopList(l, false); }).join('') + '</div></details>' : '') +
+    '<h3>Needs attention</h3>' + rptTable(['Child'].concat(isClass ? [] : ['Class'], ['Why']), r.attention.map(function (a) {
+      return [rptName(a)].concat(isClass ? [] : [rptE(a.className)], [a.reasons.map(rptE).join('<br>')]);
+    }), 'Nothing to follow up in this period.');
+
+  if (!isClass) {
+    const none = function (key) { return r.classes.filter(function (c) { return !c[key]; }).map(function (c) { return c.className; }); };
+    const quiet = none('entries'), unmarked = none('registerDays');
+    if (quiet.length) html += '<p class="rptFlag">No entries logged: ' + rptE(quiet.join(', ')) + '</p>';
+    if (unmarked.length) html += '<p class="rptFlag">No register taken: ' + rptE(unmarked.join(', ')) + '</p>';
+  }
+
+  html += '<h3>' + (isClass ? 'Every child' : 'Classes') + '</h3><button type="button" class="smallBtn" id="rptCsv">Download CSV</button>' +
+    rptTable(head, rows.map(function (x) {
+      const cells = values(x).map(rptE);
+      cells[0] = isClass ? rptName(x) : '<button type="button" class="smallBtn linkClass" data-class="' + rptE(x.className) + '">' + cells[0] + '</button>';
+      return cells;
+    }), 'Nothing recorded for that period.');
+  $('rptOut').innerHTML = html;
+
+  $('rptCsv').addEventListener('click', function () { rptCsv(r.title + ' ' + r.period.label, head, rows.map(values)); });
+  $('rptOut').querySelectorAll('.linkName').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const id = b.getAttribute('data-id');
+      const found = rpt.options.children.filter(function (c) { return c.id === id; })[0];
+      rpt.view = 'child';
+      if (found) $('rptClassSel').value = found.className;
+      rptFillChildren();
+      $('rptChildSel').value = id;
+      rptShow();
+    });
+  });
+  $('rptOut').querySelectorAll('.linkClass').forEach(function (b) {
+    b.addEventListener('click', function () { rpt.view = 'class'; $('rptClassSel').value = b.getAttribute('data-class'); rptShow(); });
+  });
+  rptWireWeekNav();
 }

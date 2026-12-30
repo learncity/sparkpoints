@@ -161,6 +161,11 @@ tr.rowBottom td, tr.rowBottom { background:var(--rose-50); }
 .rptViews { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
 .rptViews .smallBtn.rptOn { background:var(--indigo-600); border-color:var(--indigo-600); color:#fff; }
 .rptScroll { overflow-x:auto; margin:8px 0 16px; }
+.rptTops { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:12px; align-items:start; }
+.rptTop { min-width:0; }
+.rptTop h4 { margin:8px 0 0; }
+.rptScroll .smallBtn { white-space:nowrap; }
+.rptMore > summary { cursor:pointer; font-weight:700; padding:8px 0; }
 .rptFlag { display:inline-block; background:var(--rose-50); color:var(--rose-700); font-weight:700; border-radius:8px; padding:6px 10px; margin-right:8px; }
 button.linkName:not(.tabBtn) { all:unset; cursor:pointer; color:var(--indigo-700); text-decoration:underline; }
 button.linkName:focus-visible { outline:2px solid var(--indigo); }
