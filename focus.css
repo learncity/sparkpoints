@@ -154,3 +154,22 @@ tr.rowBottom td, tr.rowBottom { background:var(--rose-50); }
   th, td { padding:8px; }
 }
 @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
+
+/* ---------- Reports tab ---------- */
+.rptControls { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; align-items:end; }
+.rptControls > .rptViews { grid-column:1 / -1; }
+.rptViews { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
+.rptViews .smallBtn.rptOn { background:var(--indigo-600); border-color:var(--indigo-600); color:#fff; }
+.rptScroll { overflow-x:auto; margin:8px 0 16px; }
+.rptFlag { display:inline-block; background:var(--rose-50); color:var(--rose-700); font-weight:700; border-radius:8px; padding:6px 10px; margin-right:8px; }
+button.linkName:not(.tabBtn) { all:unset; cursor:pointer; color:var(--indigo-700); text-decoration:underline; }
+button.linkName:focus-visible { outline:2px solid var(--indigo); }
+#rptPrintBox { display:none; }
+@media print {
+  body.rptPrinting > * { display:none !important; }
+  body.rptPrinting > #rptPrintBox { display:block !important; padding:0 8mm; background:#fff; font-size:12px; }
+  body.rptPrinting { background:#fff; }
+  #rptPrintBox th { background:#fff; color:#000; border-bottom:2px solid #000; }
+  #rptPrintBox .rptScroll { overflow:visible; }
+  #rptPrintBox .rptSign { margin-top:28px; }
+}
