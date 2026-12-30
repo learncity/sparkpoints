@@ -178,3 +178,10 @@ button.linkName:focus-visible { outline:2px solid var(--indigo); }
   #rptPrintBox .rptScroll { overflow:visible; }
   #rptPrintBox .rptSign { margin-top:28px; }
 }
+
+/* Trends and Escalations */
+.rptBar { display:block; height:5px; margin-top:4px; background:var(--indigo-50); border-radius:3px; min-width:60px; }
+.rptBar i { display:block; height:100%; background:var(--indigo-600); border-radius:3px; }
+tr.escLate td { background:var(--rose-50); color:var(--rose-700); }
+.escForm { display:grid; gap:10px; max-width:560px; margin-bottom:16px; }
+.escForm textarea { min-height:90px; }

@@ -255,6 +255,7 @@ function switchTab(tabId) {
   if ((tabId === 'admissionsTab' || tabId === 'profilesTab') && typeof admOpenTab === 'function') admOpenTab(tabId);
   /* Reports (reports.js). */
   if (tabId === 'reportsTab' && typeof rptOpenTab === 'function') rptOpenTab();
+  if (tabId === 'escalationsTab' && typeof escOpenTab === 'function') escOpenTab();
   /* Parent Access (parents.js): inviting parents to the parent portal. */
   if (tabId === 'parentsTab' && typeof parOpenTab === 'function') parOpenTab();
 }

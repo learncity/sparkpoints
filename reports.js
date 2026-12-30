@@ -2,7 +2,7 @@
    Uses $, call, state, escapeHtml and fmtPts from app.js. */
 'use strict';
 
-const rpt = { view: 'child', term: '', session: '', period: 'term', week: '', from: '', to: '', options: null, child: null, seq: 0 };
+const rpt = { view: 'child', term: '', session: '', period: 'term', week: '', from: '', to: '', options: null, child: null, seq: 0, scope: '', by: 'week' };
 
 function rptOpenTab() {
   if (!$('reportsTab').dataset.ready) rptBuild();
@@ -18,9 +18,10 @@ function rptBuild() {
         '<button type="button" class="smallBtn" data-view="class">Class</button>' +
         '<button type="button" class="smallBtn hidden" data-view="section" id="rptSectionBtn">Section</button>' +
         '<button type="button" class="smallBtn hidden" data-view="school" id="rptSchoolBtn">Whole school</button>' +
+        '<button type="button" class="smallBtn hidden" data-view="trends" id="rptTrendsBtn">Trends</button>' +
       '</div>' +
       '<div id="rptTermArea"><label for="rptTerm">Term</label><select id="rptTerm"></select></div>' +
-      '<div><label for="rptPeriod">Period</label><select id="rptPeriod">' +
+      '<div id="rptPeriodArea"><label for="rptPeriod">Period</label><select id="rptPeriod">' +
         '<option value="term">Whole term</option><option value="week">One week</option>' +
         '<option value="dates">Between two dates (half term)</option><option value="year">Whole year</option></select></div>' +
       '<div id="rptFromArea"><label for="rptFrom">From</label><input type="date" id="rptFrom"></div>' +
@@ -28,6 +29,9 @@ function rptBuild() {
       '<div id="rptSectionArea"><label for="rptSectionSel">Section</label><select id="rptSectionSel"></select></div>' +
       '<div id="rptClassArea"><label for="rptClassSel">Class</label><select id="rptClassSel"></select></div>' +
       '<div id="rptChildArea"><label for="rptChildSel">Child</label><select id="rptChildSel"></select></div>' +
+      '<div id="rptScopeArea"><label for="rptScopeSel">For</label><select id="rptScopeSel"></select></div>' +
+      '<div id="rptByArea"><label for="rptBySel">Compare by</label><select id="rptBySel">' +
+        '<option value="week">Week</option><option value="term">Term</option></select></div>' +
     '</div>' +
     '<p class="error" id="rptError" role="alert"></p>' +
     '<div id="rptOut" aria-live="polite"></div>';
@@ -51,6 +55,8 @@ function rptBuild() {
   $('rptSectionSel').addEventListener('change', rptShow);
   $('rptClassSel').addEventListener('change', function () { rptFillChildren(); if (rpt.view === 'class') rptShow(); else $('rptOut').innerHTML = ''; });
   $('rptChildSel').addEventListener('change', rptShow);
+  $('rptScopeSel').addEventListener('change', function () { rpt.scope = this.value; rptShow(); });
+  $('rptBySel').addEventListener('change', function () { rpt.by = this.value; rptShow(); });
 }
 
 /* Every request is numbered, so a slow reply cannot overwrite a newer choice. */
@@ -91,6 +97,13 @@ function rptLoadOptions() {
     if ((r.sections || []).indexOf(keepSec) !== -1) sec.value = keepSec;
     $('rptSectionBtn').classList.toggle('hidden', !(r.sections || []).length);
     $('rptSchoolBtn').classList.toggle('hidden', !r.wholeSchool);
+    const scope = $('rptScopeSel'); scope.innerHTML = '';
+    if (r.wholeSchool) scope.appendChild(rptOption('', 'Whole school'));
+    (r.sections || []).forEach(function (x) { scope.appendChild(rptOption(x, x + ' section')); });
+    scope.value = rpt.scope;
+    if (scope.selectedIndex < 0) scope.selectedIndex = 0;
+    rpt.scope = scope.value;
+    $('rptTrendsBtn').classList.toggle('hidden', !r.wholeSchool && !(r.sections || []).length);
     rptFillChildren();
     rptShow();
   });
@@ -116,11 +129,19 @@ function rptShow() {
   $('rptClassArea').classList.toggle('hidden', rpt.view !== 'class' && rpt.view !== 'child');
   $('rptSectionArea').classList.toggle('hidden', rpt.view !== 'section');
   $('rptChildArea').classList.toggle('hidden', rpt.view !== 'child');
-  $('rptFromArea').classList.toggle('hidden', rpt.period !== 'dates');
-  $('rptToArea').classList.toggle('hidden', rpt.period !== 'dates');
+  const trends = rpt.view === 'trends';
+  $('rptPeriodArea').classList.toggle('hidden', trends);
+  $('rptScopeArea').classList.toggle('hidden', !trends);
+  $('rptByArea').classList.toggle('hidden', !trends);
+  $('rptFromArea').classList.toggle('hidden', trends || rpt.period !== 'dates');
+  $('rptToArea').classList.toggle('hidden', trends || rpt.period !== 'dates');
   rpt.seq++;
   $('rptError').textContent = '';
   $('rptOut').innerHTML = '';
+  if (trends) {
+    rptAsk('rptTrends', { term: rpt.term, session: rpt.session, section: rpt.scope, by: rpt.by }, rptRenderTrends);
+    return;
+  }
   const ask = {
     term: rpt.term, session: rpt.session, period: rpt.period,
     from: rpt.period === 'week' ? rpt.week : rpt.period === 'dates' ? rpt.from : '',
@@ -326,4 +347,43 @@ function rptRenderGroup(r) {
     b.addEventListener('click', function () { rpt.view = 'class'; $('rptClassSel').value = b.getAttribute('data-class'); rptShow(); });
   });
   rptWireWeekNav();
+}
+
+/* ---------- trends ---------- */
+
+/* A number with a bar showing its size against the largest in the column. */
+function rptBar(value, max, suffix) {
+  if (value === null || value === undefined) return '—';
+  const width = max > 0 ? Math.round(Math.max(0, value) * 100 / max) : 0;
+  return rptE(value) + rptE(suffix || '') + '<span class="rptBar" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
+}
+
+function rptTrendTable(first, rows, r) {
+  const cols = [['Achievement', 'achievement'], ['Pupils praised', 'praised'], ['Behaviour entries', 'behaviour'], ['Level 3+', 'serious']]
+    .concat(r.showIncidents ? [['Incidents', 'incidents']] : [], [['Attendance', 'attendancePct', '%']],
+      r.showEscalations ? [['Escalations opened', 'escalations']] : []);
+  const max = {};
+  cols.forEach(function (c) {
+    max[c[1]] = c[2] === '%' ? 100 : Math.max.apply(null, [0].concat(rows.map(function (x) { return x[c[1]] || 0; })));
+  });
+  const head = [first].concat(cols.map(function (c) { return c[0]; }));
+  return {
+    head: head,
+    values: rows.map(function (x) { return [x.label].concat(cols.map(function (c) { return x[c[1]]; })); }),
+    html: rptTable(head, rows.map(function (x) {
+      return [rptE(x.label)].concat(cols.map(function (c) { return rptBar(x[c[1]], max[c[1]], c[2]); }));
+    }), 'Nothing recorded in this period.')
+  };
+}
+
+function rptRenderTrends(r) {
+  const over = rptTrendTable(r.by === 'week' ? 'Week' : 'Term', r.rows, r);
+  const sub = r.by === 'week' ? r.term + ' ' + r.session + ', week by week' : 'Term by term';
+  let html = '<h2>' + rptE(r.title) + '</h2><p class="subtitle">' + rptE(sub) + '</p>' +
+    '<button type="button" class="smallBtn" id="rptCsv">Download CSV</button>' + over.html;
+  if (r.sections.length) {
+    html += '<h3>Sections compared, ' + rptE(r.term + ' ' + r.session) + '</h3>' + rptTrendTable('Section', r.sections, r).html;
+  }
+  $('rptOut').innerHTML = html;
+  $('rptCsv').addEventListener('click', function () { rptCsv(r.title + ' trends ' + sub, over.head, over.values); });
 }
